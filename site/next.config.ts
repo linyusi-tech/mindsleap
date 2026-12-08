@@ -44,6 +44,8 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return {
       beforeFiles: [
+        { source: "/marketing", destination: "/marketing/index.html" },
+        { source: "/marketing/", destination: "/marketing/index.html" },
         { source: "/program", destination: "/program/index.html" },
         { source: "/program/", destination: "/program/index.html" },
         { source: "/program/ai-native-organization", destination: "/program/ai-native-organization/index.html" },
