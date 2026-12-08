@@ -9,6 +9,8 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      { source: "/marketing/mindsleap-founders-space-rollup.pdf", destination: "/marketing/ciie-2026-platform-partnership/deliverables/rollup/v13/print.pdf", permanent: true },
+      { source: "/marketing/mindsleap-founders-space-rollup.jpg", destination: "/marketing/ciie-2026-platform-partnership/deliverables/rollup/v13/preview.jpg", permanent: true },
       {
         source: "/:locale/services/training",
         destination: "/:locale/services/ai-transformation",
@@ -46,6 +48,8 @@ const nextConfig: NextConfig = {
       beforeFiles: [
         { source: "/marketing", destination: "/marketing/index.html" },
         { source: "/marketing/", destination: "/marketing/index.html" },
+        { source: "/marketing/:project([a-z0-9-]+)", destination: "/marketing/:project/index.html" },
+        { source: "/marketing/:project([a-z0-9-]+)/", destination: "/marketing/:project/index.html" },
         { source: "/program", destination: "/program/index.html" },
         { source: "/program/", destination: "/program/index.html" },
         { source: "/program/ai-native-organization", destination: "/program/ai-native-organization/index.html" },
