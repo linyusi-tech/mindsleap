@@ -19,7 +19,7 @@ jobs:
       PAGE_HASH: 236b30854319aac63b32656e52cb84834cd82d49a41ec6f840a359a5ae64182a
       INDEX_HASH: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
       PREVIOUS_INDEX: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
-      PREVIOUS_PAGE: 21fc2ac8ff833a5c6ea7ab2e1a26a78f4d2504a3587e264c4745df589a6f50c5
+      PREVIOUS_PAGE: b276d76f7ff1830d03effc455c8acabe622ce08fbfb156c84707744e8e88923f
     steps:
       - uses: actions/checkout@v4
       - name: Verify the proposal and publish the two approved HTML files
@@ -42,10 +42,24 @@ jobs:
           opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -p "$SSH_PORT")
           target="$SSH_USER@$SSH_HOST"
           stage="/www/wwwroot/mindsleap-backups/tes-shanghai-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
-          scp -q -P "$SSH_PORT" "$root/$slug/index.html" "$target:$stage/page.html"
-          scp -q -P "$SSH_PORT" "$root/index.html" "$target:$stage/listing.html"
-          ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$INDEX_HASH' '$PREVIOUS_INDEX' '$PREVIOUS_PAGE'" <<'PUBLISH'
+          retry_transfer() {
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then return 0; fi
+              echo "Connection or transfer attempt $attempt failed; retrying." >&2
+              sleep 4
+            done
+            return 1
+          }
+          echo 'Preparing the staging directory'
+          retry_transfer timeout 60 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          transfer_opts=(-q -C -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -P "$SSH_PORT")
+          echo 'Uploading the proposal HTML'
+          retry_transfer timeout 120 scp "${transfer_opts[@]}" "$root/$slug/index.html" "$target:$stage/page.html"
+          echo 'Uploading the proposal directory'
+          retry_transfer timeout 60 scp "${transfer_opts[@]}" "$root/index.html" "$target:$stage/listing.html"
+          echo 'Verifying and installing the final proposal'
+          timeout 90 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$INDEX_HASH' '$PREVIOUS_INDEX' '$PREVIOUS_PAGE'" <<'PUBLISH'
           set -euo pipefail
           stage=$1
           root=/www/wwwroot/mindsleap/site/public/proposal
