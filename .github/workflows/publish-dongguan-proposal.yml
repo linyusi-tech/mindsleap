@@ -6,6 +6,7 @@ on:
       - site/public/proposal/index.html
       - site/public/proposal/dongguan-silicon-valley-ai-study-tour/**
       - scripts/dongguan-proposal-sha256.txt
+      - scripts/dongguan-proposal-upload-sha256.txt
       - .github/workflows/publish-dongguan-proposal.yml
 permissions:
   contents: read
@@ -17,9 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      PAGE_HASH: 4bdb90e98496f22601041eb77063f59e33fd3ab9f82853b037d6860692dac516
-      INDEX_HASH: d479141dc806ca2e09c6f65a3bae6cda838c2cb73daaf971633ada000382fd03
-      PREVIOUS_INDEX: 2cfc5537c6bacd99f5dd04c83ac61c5409b68d01f376e7854b3addb7e4b10b2e
+      PAGE_HASH: 04ffe623900e9d61e9e8dd712a74926f20679f44ea21cb19355bdaaca464695c
+      INDEX_HASH: 625c00c93f11615a3c864c117fdfa37698fd3bf1062c17498fb69f3a41874201
+      PREVIOUS_INDEX: d479141dc806ca2e09c6f65a3bae6cda838c2cb73daaf971633ada000382fd03
+      PREVIOUS_PAGE: 4bdb90e98496f22601041eb77063f59e33fd3ab9f82853b037d6860692dac516
     steps:
       - uses: actions/checkout@v4
       - name: Verify and publish the proposal assets and directory
@@ -34,11 +36,14 @@ jobs:
           root=site/public/proposal
           slug=dongguan-silicon-valley-ai-study-tour
           manifest="$GITHUB_WORKSPACE/scripts/dongguan-proposal-sha256.txt"
+          upload_manifest="$GITHUB_WORKSPACE/scripts/dongguan-proposal-upload-sha256.txt"
           echo "$PAGE_HASH  $root/$slug/index.html" | sha256sum -c
           echo "$INDEX_HASH  $root/index.html" | sha256sum -c
           (cd "$root/$slug" && sha256sum -c "$manifest")
           grep -Fq '<script src="/proposal/password-gate.js"></script>' "$root/$slug/index.html"
-          tar -czf /tmp/dongguan-proposal.tgz -C "$root/$slug" index.html assets
+          (cd "$root/$slug" && sha256sum -c "$upload_manifest")
+          awk '{print $2}' "$upload_manifest" > /tmp/dongguan-upload-files.txt
+          tar -czf /tmp/dongguan-proposal.tgz -C "$root/$slug" -T /tmp/dongguan-upload-files.txt
           install -d -m 700 ~/.ssh
           (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
           ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
@@ -46,8 +51,8 @@ jobs:
           target="$SSH_USER@$SSH_HOST"
           stage="/www/wwwroot/mindsleap-backups/dongguan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
-          scp -q -o ConnectTimeout=20 -o ServerAliveInterval=15 -P "$SSH_PORT" /tmp/dongguan-proposal.tgz "$manifest" "$root/index.html" "$target:$stage/"
-          ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$INDEX_HASH' '$PREVIOUS_INDEX'" <<'PUBLISH'
+          scp -q -o ConnectTimeout=20 -o ServerAliveInterval=15 -P "$SSH_PORT" /tmp/dongguan-proposal.tgz "$manifest" "$upload_manifest" "$root/index.html" "$target:$stage/"
+          ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$INDEX_HASH' '$PREVIOUS_INDEX' '$PREVIOUS_PAGE'" <<'PUBLISH'
           set -euo pipefail
           stage=$1
           root=/www/wwwroot/mindsleap/site/public/proposal
@@ -57,18 +62,25 @@ jobs:
             echo 'The production directory changed. Reconcile before retrying.' >&2
             exit 1
           fi
+          current_page=$(sha256sum "$deck/index.html" | cut -d' ' -f1)
+          if [[ "$current_page" != "$5" && "$current_page" != "$2" ]]; then
+            echo 'The production proposal changed. Reconcile before retrying.' >&2
+            exit 1
+          fi
           echo "$3  $stage/index.html" | sha256sum -c
           mkdir -p "$stage/new-deck"
           tar -xzf "$stage/dongguan-proposal.tgz" -C "$stage/new-deck"
           echo "$2  $stage/new-deck/index.html" | sha256sum -c
-          (cd "$stage/new-deck" && sha256sum -c "$stage/dongguan-proposal-sha256.txt")
+          (cd "$stage/new-deck" && sha256sum -c "$stage/dongguan-proposal-upload-sha256.txt")
           cp -p "$root/index.html" "$stage/previous-index.html"
-          if [[ -e "$deck" ]]; then
-            (cd "$deck" && sha256sum -c "$stage/dongguan-proposal-sha256.txt")
-          else
-            chmod -R a+rX "$stage/new-deck"
-            mv "$stage/new-deck" "$deck"
+          cp -p "$deck/index.html" "$stage/previous-page.html"
+          chmod -R a+rX "$stage/new-deck"
+          if [[ -d "$stage/new-deck/assets" ]]; then
+            cp -a "$stage/new-deck/assets/." "$deck/assets/"
           fi
+          (cd "$deck" && awk '$2 != "index.html"' "$stage/dongguan-proposal-sha256.txt" | sha256sum -c -)
+          install -m 644 "$stage/new-deck/index.html" "$deck/.index-next"
+          mv -f "$deck/.index-next" "$deck/index.html"
           install -m 644 "$stage/index.html" "$root/.dongguan-index-next"
           mv -f "$root/.dongguan-index-next" "$root/index.html"
           pm2 restart mindsleap-main --update-env >/dev/null
