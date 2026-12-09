@@ -1,7 +1,7 @@
-name: Publish TES Shanghai advisory proposal
+name: Update TES Shanghai four-month advisory proposal
 on:
   push:
-    branches: [content/tes-shanghai-ai-proposal-20261209]
+    branches: [content/tes-shanghai-four-month-20261209]
     paths:
       - site/public/proposal/index.html
       - site/public/proposal/tes-shanghai-ai-advisory/index.html
@@ -16,9 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      PAGE_HASH: 177477c22b2fa62e3059c7ac079506dcb561eeba57dd4755b39324f350b66c6d
-      INDEX_HASH: c6d293a11fdcd1df019cdc7d580aca20de990e5eba50b1c9d61e649c1b56b745
-      PREVIOUS_INDEX: 1a0aaeb6751a00ddc4b93016d621e9c4d4e2f34d58042f0268ec757145a4ee1b
+      PAGE_HASH: b276d76f7ff1830d03effc455c8acabe622ce08fbfb156c84707744e8e88923f
+      INDEX_HASH: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
+      PREVIOUS_INDEX: 625c00c93f11615a3c864c117fdfa37698fd3bf1062c17498fb69f3a41874201
+      PREVIOUS_PAGE: 177477c22b2fa62e3059c7ac079506dcb561eeba57dd4755b39324f350b66c6d
     steps:
       - uses: actions/checkout@v4
       - name: Verify the proposal and publish the two approved HTML files
@@ -44,7 +45,7 @@ jobs:
           ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
           scp -q -P "$SSH_PORT" "$root/$slug/index.html" "$target:$stage/page.html"
           scp -q -P "$SSH_PORT" "$root/index.html" "$target:$stage/listing.html"
-          ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$INDEX_HASH' '$PREVIOUS_INDEX'" <<'PUBLISH'
+          ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$INDEX_HASH' '$PREVIOUS_INDEX' '$PREVIOUS_PAGE'" <<'PUBLISH'
           set -euo pipefail
           stage=$1
           root=/www/wwwroot/mindsleap/site/public/proposal
@@ -56,9 +57,12 @@ jobs:
           fi
           echo "$2  $stage/page.html" | sha256sum -c
           echo "$3  $stage/listing.html" | sha256sum -c
-          if [[ -e "$deck/index.html" ]]; then
-            echo "$2  $deck/index.html" | sha256sum -c
+          current_page=$(sha256sum "$deck/index.html" | cut -d' ' -f1)
+          if [[ "$current_page" != "$5" && "$current_page" != "$2" ]]; then
+            echo 'The production proposal changed. Reconcile before retrying.' >&2
+            exit 1
           fi
+          cp -p "$deck/index.html" "$stage/previous-page.html"
           cp -p "$root/index.html" "$stage/previous-index.html"
           mkdir -p "$deck"
           install -m 644 "$stage/page.html" "$deck/.index-next"
