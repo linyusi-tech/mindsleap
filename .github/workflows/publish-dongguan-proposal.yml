@@ -1,0 +1,89 @@
+name: Publish Dongguan Silicon Valley proposal
+on:
+  push:
+    branches: [content/dongguan-silicon-valley-proposal-20261209]
+    paths:
+      - site/public/proposal/index.html
+      - site/public/proposal/dongguan-silicon-valley-ai-study-tour/**
+      - scripts/dongguan-proposal-sha256.txt
+      - .github/workflows/publish-dongguan-proposal.yml
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PAGE_HASH: 4bdb90e98496f22601041eb77063f59e33fd3ab9f82853b037d6860692dac516
+      INDEX_HASH: d479141dc806ca2e09c6f65a3bae6cda838c2cb73daaf971633ada000382fd03
+      PREVIOUS_INDEX: 2cfc5537c6bacd99f5dd04c83ac61c5409b68d01f376e7854b3addb7e4b10b2e
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish the proposal assets and directory
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          root=site/public/proposal
+          slug=dongguan-silicon-valley-ai-study-tour
+          manifest="$GITHUB_WORKSPACE/scripts/dongguan-proposal-sha256.txt"
+          echo "$PAGE_HASH  $root/$slug/index.html" | sha256sum -c
+          echo "$INDEX_HASH  $root/index.html" | sha256sum -c
+          (cd "$root/$slug" && sha256sum -c "$manifest")
+          grep -Fq '<script src="/proposal/password-gate.js"></script>' "$root/$slug/index.html"
+          tar -czf /tmp/dongguan-proposal.tgz -C "$root/$slug" index.html assets
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+          opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -p "$SSH_PORT")
+          target="$SSH_USER@$SSH_HOST"
+          stage="/www/wwwroot/mindsleap-backups/dongguan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          scp -q -o ConnectTimeout=20 -o ServerAliveInterval=15 -P "$SSH_PORT" /tmp/dongguan-proposal.tgz "$manifest" "$root/index.html" "$target:$stage/"
+          ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$INDEX_HASH' '$PREVIOUS_INDEX'" <<'PUBLISH'
+          set -euo pipefail
+          stage=$1
+          root=/www/wwwroot/mindsleap/site/public/proposal
+          deck="$root/dongguan-silicon-valley-ai-study-tour"
+          current=$(sha256sum "$root/index.html" | cut -d' ' -f1)
+          if [[ "$current" != "$4" && "$current" != "$3" ]]; then
+            echo 'The production directory changed. Reconcile before retrying.' >&2
+            exit 1
+          fi
+          echo "$3  $stage/index.html" | sha256sum -c
+          mkdir -p "$stage/new-deck"
+          tar -xzf "$stage/dongguan-proposal.tgz" -C "$stage/new-deck"
+          echo "$2  $stage/new-deck/index.html" | sha256sum -c
+          (cd "$stage/new-deck" && sha256sum -c "$stage/dongguan-proposal-sha256.txt")
+          cp -p "$root/index.html" "$stage/previous-index.html"
+          if [[ -e "$deck" ]]; then
+            (cd "$deck" && sha256sum -c "$stage/dongguan-proposal-sha256.txt")
+          else
+            chmod -R a+rX "$stage/new-deck"
+            mv "$stage/new-deck" "$deck"
+          fi
+          install -m 644 "$stage/index.html" "$root/.dongguan-index-next"
+          mv -f "$root/.dongguan-index-next" "$root/index.html"
+          pm2 restart mindsleap-main --update-env >/dev/null
+          PUBLISH
+      - name: Verify both public responses
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            if curl -fsSL --max-time 25 'https://www.mindsleap.cn/proposal' -o /tmp/dongguan-dir.html &&
+               curl -fsSL --max-time 25 'https://www.mindsleap.cn/proposal/dongguan-silicon-valley-ai-study-tour/index.html' -o /tmp/dongguan-deck.html &&
+               echo "$INDEX_HASH  /tmp/dongguan-dir.html" | sha256sum -c &&
+               echo "$PAGE_HASH  /tmp/dongguan-deck.html" | sha256sum -c; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
