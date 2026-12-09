@@ -18,10 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      PAGE_HASH: 8498bb13710e5dcd4533434dbfe81b47d4d708afc1d71b90c0d4bca45c94f9fa
-      INDEX_HASH: 625c00c93f11615a3c864c117fdfa37698fd3bf1062c17498fb69f3a41874201
-      PREVIOUS_INDEX: 625c00c93f11615a3c864c117fdfa37698fd3bf1062c17498fb69f3a41874201
-      PREVIOUS_PAGE: 04ffe623900e9d61e9e8dd712a74926f20679f44ea21cb19355bdaaca464695c
+      PAGE_HASH: a2598e8b8811d4dee2831dae9043f62847b032777a7e86c36b2e10def07f78c6
+      INDEX_HASH: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
+      PREVIOUS_INDEX: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
+      PREVIOUS_PAGE: 8498bb13710e5dcd4533434dbfe81b47d4d708afc1d71b90c0d4bca45c94f9fa
     steps:
       - uses: actions/checkout@v4
       - name: Verify and publish the proposal assets and directory
