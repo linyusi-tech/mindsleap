@@ -7,6 +7,16 @@ const nextConfig: NextConfig = {
   images: {
     formats: ["image/avif", "image/webp"],
   },
+  // printout-cache-headers: the collection changes frequently during event production.
+  async headers() {
+    return [
+      { source: "/event/2026november8/printout", headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }] },
+      { source: "/event/2026november8/printout/", headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }] },
+      { source: "/event/2026november8/printout/index.html", headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }] },
+      { source: "/event/2026november8/printout/revision.json", headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }] },
+      { source: "/event/2026november8/printout/assets/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+    ];
+  },
   async redirects() {
     return [
       { source: "/marketing/mindsleap-founders-space-rollup.pdf", destination: "/marketing/ciie-2026-platform-partnership/deliverables/rollup/v13/print.pdf", permanent: true },
@@ -46,6 +56,18 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return {
       beforeFiles: [
+        { source: "/poster/future-founders-winter-camp", destination: "/poster/future-founders-winter-camp/index.html" },
+        { source: "/poster/future-founders-winter-camp/", destination: "/poster/future-founders-winter-camp/index.html" },
+        { source: "/poster/ai-native-organization-program", destination: "/poster/ai-native-organization-program/index.html" },
+        { source: "/poster/ai-native-organization-program/", destination: "/poster/ai-native-organization-program/index.html" },
+        { source: "/manuals/codex-installation", destination: "/manuals/codex-installation/index.html" },
+        { source: "/manuals/codex-installation/", destination: "/manuals/codex-installation/index.html" },
+        { source: "/codex-installation", destination: "/manuals/codex-installation/index.html" },
+        { source: "/codex-installation/", destination: "/manuals/codex-installation/index.html" },
+        { source: "/decks/Yusi/gaoge-agent-training-deck", destination: "/decks/Yusi/gaoge-agent-training-deck/index.html" },
+        { source: "/decks/Yusi/gaoge-agent-training-deck/", destination: "/decks/Yusi/gaoge-agent-training-deck/index.html" },
+        { source: "/decks/Yusi/entrepreneur-second-brain", destination: "/decks/Yusi/entrepreneur-second-brain/index.html" },
+        { source: "/decks/Yusi/entrepreneur-second-brain/", destination: "/decks/Yusi/entrepreneur-second-brain/index.html" },
         { source: "/marketing", destination: "/marketing/index.html" },
         { source: "/marketing/", destination: "/marketing/index.html" },
         { source: "/marketing/:project([a-z0-9-]+)", destination: "/marketing/:project/index.html" },

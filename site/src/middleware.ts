@@ -9,6 +9,18 @@ const CASE_ACCESS_VALUE = "mindsleapcase";
 
 export default function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  const staticPath = pathname.replace(/\/$/, "");
+  if (staticPath === "/zh/event/2026november8") {
+    const url = request.nextUrl.clone();
+    url.pathname = "/event/2026november8/index.html";
+    return NextResponse.rewrite(url);
+  }
+  if (staticPath === "/event/2026november8/printout" || staticPath === "/event/2026november8" || staticPath === "/privacy" || staticPath === "/event/qinghuaemba") {
+    const url = request.nextUrl.clone();
+    url.pathname = `${staticPath}/index.html`;
+    return NextResponse.rewrite(url);
+  }
+
   const isCasePath = pathname === "/case" || pathname.startsWith("/case/");
 
   if (isCasePath) {
@@ -52,6 +64,6 @@ export default function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/case/:path*",
-    "/((?!api|_next|_vercel|design-system|decks|case-login|product|program|proposal|poster|manuals|marketing(?:/|$)|office(?:/|$)|.*\\..*).*)",
+    "/((?!api|_next|_vercel|design-system|decks|case-login|product|program|proposal|poster|menu|manuals|codex-installation|marketing(?:/|$)|office(?:/|$)|.*\\..*).*)",
   ],
 };

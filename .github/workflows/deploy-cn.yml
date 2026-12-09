@@ -1,0 +1,272 @@
+name: Deploy mindsleap.cn
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore large printout attachments
+        run: python3 site/scripts/printout-assets.py
+
+      - name: Guard critical static archives
+        run: |
+          set -euo pipefail
+
+          required_files=(
+            site/public/internal-nav.css
+            site/public/menu/index.html
+            site/public/manuals/index.html
+            site/public/poster/index.html
+            site/public/poster/ai-native-organization-program/index.html
+            site/public/poster/ai-native-organization-program/poster.css
+            site/public/decks/Yusi/index.html
+            site/public/decks/Yusi/gaoge-agent-training-deck/index.html
+            site/public/decks/Yusi/gaoge-agent-training-deck/gaoge-agent-training-deck.pdf
+            site/public/decks/Yusi/entrepreneur-second-brain/index.html
+            site/public/decks/Yusi/entrepreneur-second-brain/entrepreneur-second-brain.pdf
+            site/public/product/index.html
+            site/public/product/ai-club/index.html
+            site/public/product/enterprise-ai-growth-suite/index.html
+            site/public/product/member-directory/index.html
+            site/public/product/mindsleap-company-intro/index.html
+          )
+
+          for required_file in "${required_files[@]}"; do
+            if [ ! -f "$required_file" ]; then
+              echo "Critical static archive is missing: $required_file" >&2
+              exit 1
+            fi
+          done
+
+          product_file_count="$(find site/public/product -type f | wc -l | tr -d ' ')"
+          if [ "$product_file_count" -lt 100 ]; then
+            echo "Product archive unexpectedly shrank to $product_file_count files" >&2
+            exit 1
+          fi
+
+      - name: Verify event configuration before deployment
+        env:
+          EVENT_REGISTRATION_ENABLED: ${{ secrets.EVENT_REGISTRATION_ENABLED }}
+          EVENT_FEISHU_APP_ID: ${{ secrets.EVENT_FEISHU_APP_ID }}
+          EVENT_FEISHU_APP_SECRET: ${{ secrets.EVENT_FEISHU_APP_SECRET }}
+          EVENT_FEISHU_APP_TOKEN: ${{ secrets.EVENT_FEISHU_APP_TOKEN }}
+          EVENT_FEISHU_TABLE_ID: ${{ secrets.EVENT_FEISHU_TABLE_ID }}
+        run: |
+          set -euo pipefail
+          for name in EVENT_REGISTRATION_ENABLED EVENT_FEISHU_APP_ID EVENT_FEISHU_APP_SECRET EVENT_FEISHU_APP_TOKEN EVENT_FEISHU_TABLE_ID; do
+            if [ -z "${!name}" ]; then
+              echo "Missing required configuration: $name" >&2
+              exit 1
+            fi
+          done
+          case "$EVENT_REGISTRATION_ENABLED" in true|false) ;; *) exit 1 ;; esac
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+
+      - name: Sync code to server
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+        run: |
+          set -euo pipefail
+          commit_subject="$(git log -1 --pretty=%s)"
+          if [ "$commit_subject" = "Restore complete internal navigation on Yusi archive" ]; then
+            # One-time navigation correction: no unrelated server content is touched.
+            rsync -azR \
+              -e "ssh -p $SSH_PORT" \
+              ./site/public/decks/Yusi/index.html \
+              "$SSH_USER@$SSH_HOST:/www/wwwroot/mindsleap/"
+          elif [ "$commit_subject" = "Preserve server routes while restoring November 8 registration" ]; then
+            # Preserve concurrent upstream updates outside this event.
+            rsync -azcR \
+              -e "ssh -p $SSH_PORT" \
+              ./site/src/app/api/events/2026november8/ \
+              ./site/src/lib/events/registration.mjs \
+              ./site/public/event/2026november8/ \
+              ./site/public/privacy/ \
+              "$SSH_USER@$SSH_HOST:/www/wwwroot/mindsleap/"
+            ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" \
+              'python3 - /www/wwwroot/mindsleap/site/src/middleware.ts' < scripts/restore-november8-route.py
+          elif [ "$commit_subject" = "Deploy restored Yusi decks with targeted sync" ]; then
+            # One-time recovery: send only the restored archive and its routing files.
+            # Omitting --delete prevents any unrelated server content from being removed.
+            rsync -azR \
+              -e "ssh -p $SSH_PORT" \
+              ./site/next.config.ts \
+              ./site/public/decks/Yusi/index.html \
+              ./site/public/decks/Yusi/gaoge-agent-training-deck/ \
+              ./site/public/decks/Yusi/entrepreneur-second-brain/ \
+              "$SSH_USER@$SSH_HOST:/www/wwwroot/mindsleap/"
+          else
+            # Compare file contents because checkout mtimes change on every run.
+            # Preserve server-only archives while syncing the complete merged source.
+            rsync -azc \
+              --exclude '.git' \
+              --exclude '.github' \
+              --exclude 'site/node_modules' \
+              --exclude 'site/.next' \
+              --exclude 'site/.env.production' \
+              -e "ssh -p $SSH_PORT" \
+              ./ "$SSH_USER@$SSH_HOST:/www/wwwroot/mindsleap/"
+          fi
+
+      - name: Build and restart on server
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SITE_URL: ${{ secrets.CN_SITE_URL }}
+          CONTACT_PUBLIC_EMAIL: ${{ secrets.CN_CONTACT_PUBLIC_EMAIL }}
+          RESEND_API_KEY: ${{ secrets.CN_RESEND_API_KEY }}
+          CONTACT_EMAIL: ${{ secrets.CN_CONTACT_EMAIL }}
+          CONTACT_FROM_EMAIL: ${{ secrets.CN_CONTACT_FROM_EMAIL }}
+          EVENT_REGISTRATION_ENABLED: ${{ secrets.EVENT_REGISTRATION_ENABLED }}
+          EVENT_FEISHU_APP_ID: ${{ secrets.EVENT_FEISHU_APP_ID }}
+          EVENT_FEISHU_APP_SECRET: ${{ secrets.EVENT_FEISHU_APP_SECRET }}
+          EVENT_FEISHU_APP_TOKEN: ${{ secrets.EVENT_FEISHU_APP_TOKEN }}
+          EVENT_FEISHU_TABLE_ID: ${{ secrets.EVENT_FEISHU_TABLE_ID }}
+        run: |
+          set -euo pipefail
+          ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" <<EOF
+          set -euo pipefail
+          cd /www/wwwroot/mindsleap/site
+          umask 077
+          cat > .env.cn-managed <<ENVEOF
+          SITE_URL=${SITE_URL}
+          CONTACT_PUBLIC_EMAIL=${CONTACT_PUBLIC_EMAIL}
+          RESEND_API_KEY=${RESEND_API_KEY}
+          CONTACT_EMAIL=${CONTACT_EMAIL}
+          CONTACT_FROM_EMAIL=${CONTACT_FROM_EMAIL}
+          EVENT_REGISTRATION_ENABLED=${EVENT_REGISTRATION_ENABLED}
+          EVENT_FEISHU_APP_ID=${EVENT_FEISHU_APP_ID}
+          EVENT_FEISHU_APP_SECRET=${EVENT_FEISHU_APP_SECRET}
+          EVENT_FEISHU_APP_TOKEN=${EVENT_FEISHU_APP_TOKEN}
+          EVENT_FEISHU_TABLE_ID=${EVENT_FEISHU_TABLE_ID}
+          EVENT_ALLOWED_ORIGINS=https://www.mindsleap.cn,https://mindsleap.cn
+          ENVEOF
+          python3 - <<'PYENV'
+          from pathlib import Path
+          current = Path('.env.production')
+          managed = Path('.env.cn-managed')
+          incoming = managed.read_text().splitlines()
+          keys = {line.split('=', 1)[0] for line in incoming if '=' in line}
+          retained = [line for line in current.read_text().splitlines() if line.split('=', 1)[0] not in keys] if current.exists() else []
+          managed.write_text('\n'.join(retained + incoming) + '\n')
+          managed.chmod(0o600)
+          managed.replace(current)
+          PYENV
+          npm install --no-fund --no-audit
+          rm -rf .next
+          NODE_OPTIONS=--max-old-space-size=1536 npm run build
+          if id admin >/dev/null 2>&1; then
+            chown -R admin:admin /www/wwwroot/mindsleap || sudo chown -R admin:admin /www/wwwroot/mindsleap
+          fi
+          if pm2 describe mindsleap-main >/dev/null 2>&1; then
+            pm2 restart mindsleap-main --update-env
+          else
+            pm2 start npm --name mindsleap-main --cwd /www/wwwroot/mindsleap/site -- start -- -p 3001
+          fi
+          if pm2 describe mindsleap >/dev/null 2>&1; then
+            pm2 delete mindsleap
+          fi
+          if pm2 describe mindsleap-router >/dev/null 2>&1; then
+            pm2 restart mindsleap-router --update-env
+          else
+            echo "mindsleap-router not found; skipping router restart"
+          fi
+          pm2 save
+          EOF
+
+      - name: Verify CN public site
+        env:
+          EVENT_REGISTRATION_ENABLED: ${{ secrets.EVENT_REGISTRATION_ENABLED }}
+        run: |
+          set -euo pipefail
+
+          extract_css() {
+            local html
+            html="$(curl -fsS "$1")"
+            awk 'match($0, /\/_next\/static\/[^"[:space:]]+\.css/) { print substr($0, RSTART, RLENGTH); exit }' <<< "$html"
+          }
+
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do
+            css_path="$(extract_css https://www.mindsleap.cn/zh || true)"
+
+            news_html="$(curl -fsS https://www.mindsleap.cn/zh/news || true)"
+            article_html="$(curl -fsS https://www.mindsleap.cn/zh/news/boris-cherny-coding-solved-ai-ascent-2026 || true)"
+            product_html="$(curl -fsSL https://www.mindsleap.cn/product || true)"
+            menu_html="$(curl -fsSL https://www.mindsleap.cn/menu || true)"
+            manuals_html="$(curl -fsSL https://www.mindsleap.cn/manuals || true)"
+            poster_html="$(curl -fsSL https://www.mindsleap.cn/poster || true)"
+            poster_program_html="$(curl -fsSL https://www.mindsleap.cn/poster/ai-native-organization-program || true)"
+            yusi_decks_html="$(curl -fsSL https://www.mindsleap.cn/decks/Yusi || true)"
+            event_html="$(curl -fsSL https://mindsleap.cn/event/2026november8 || true)"
+            event_zh_html="$(curl -fsSL https://mindsleap.cn/zh/event/2026november8 || true)"
+            event_status="$(curl -fsS https://mindsleap.cn/api/events/2026november8 || true)"
+
+            if [ -n "$css_path" ] \
+              && curl -fIs "https://www.mindsleap.cn$css_path" >/dev/null \
+              && [ -n "$news_html" ] \
+              && grep -q 'id="registration-form"' <<< "$event_html" \
+              && grep -q 'id="registration-form"' <<< "$event_zh_html" \
+              && grep -q '"enabled":'"$EVENT_REGISTRATION_ENABLED" <<< "$event_status" \
+              && curl -fsSL https://mindsleap.cn/privacy >/dev/null \
+              && grep -q "boris-cherny-coding-solved-ai-ascent-2026" <<< "$article_html" \
+              && grep -q 'href="/menu"' <<< "$product_html" \
+              && grep -q 'href="/manuals"' <<< "$product_html" \
+              && grep -q 'href="/product/ai-club"' <<< "$product_html" \
+              && grep -q 'MindsLeap Internal Menu' <<< "$menu_html" \
+              && grep -q '用户指导手册' <<< "$manuals_html" \
+              && grep -q 'MindsLeap Poster Archive' <<< "$poster_html" \
+              && grep -q 'ai-native-organization-program' <<< "$poster_html" \
+              && grep -q 'AI原生组织跃迁实战营' <<< "$poster_program_html" \
+              && grep -q 'gaoge-agent-training-deck' <<< "$yusi_decks_html" \
+              && grep -q 'entrepreneur-second-brain' <<< "$yusi_decks_html" \
+              && grep -q 'href="/menu"' <<< "$yusi_decks_html" \
+              && grep -q 'href="/decks"' <<< "$yusi_decks_html" \
+              && grep -q 'href="/proposal"' <<< "$yusi_decks_html" \
+              && grep -q 'href="/product"' <<< "$yusi_decks_html" \
+              && grep -q 'href="/poster"' <<< "$yusi_decks_html" \
+              && grep -q 'href="/manuals"' <<< "$yusi_decks_html" \
+              && grep -q 'href="/case"' <<< "$yusi_decks_html" \
+              && curl -fsSL https://www.mindsleap.cn/decks/Yusi/gaoge-agent-training-deck >/dev/null \
+              && curl -fsSL https://www.mindsleap.cn/decks/Yusi/entrepreneur-second-brain >/dev/null \
+              && curl -fIs https://www.mindsleap.cn/decks/Yusi/gaoge-agent-training-deck/gaoge-agent-training-deck.pdf >/dev/null \
+              && curl -fIs https://www.mindsleap.cn/decks/Yusi/entrepreneur-second-brain/entrepreneur-second-brain.pdf >/dev/null \
+              && curl -fsSL https://www.mindsleap.cn/product/ai-club >/dev/null \
+              && curl -fsSL https://www.mindsleap.cn/product/enterprise-ai-growth-suite >/dev/null \
+              && curl -fsSL https://www.mindsleap.cn/product/member-directory >/dev/null \
+              && curl -fsSL https://www.mindsleap.cn/product/mindsleap-company-intro >/dev/null; then
+              exit 0
+            fi
+
+            echo "Public verification attempt $attempt/24 not ready yet"
+            echo "css_path=${css_path:-<empty>}"
+            sleep 5
+          done
+
+          echo "CN public verification failed after retries" >&2
+          exit 1
