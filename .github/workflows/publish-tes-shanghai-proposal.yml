@@ -1,4 +1,4 @@
-name: Emphasize TES Shanghai original and package prices
+name: Update TES Shanghai training cases and delivery team
 on:
   push:
     branches: [content/tes-shanghai-package-price-emphasis-20261209]
@@ -16,10 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      PAGE_HASH: 236b30854319aac63b32656e52cb84834cd82d49a41ec6f840a359a5ae64182a
+      PAGE_HASH: 6f5ba575406542f345e5a6b48517eb19b3b71337be9cba8ab9e8b652de9e4ca0
       INDEX_HASH: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
       PREVIOUS_INDEX: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
-      PREVIOUS_PAGE: b276d76f7ff1830d03effc455c8acabe622ce08fbfb156c84707744e8e88923f
+      PREVIOUS_PAGE: 236b30854319aac63b32656e52cb84834cd82d49a41ec6f840a359a5ae64182a
     steps:
       - uses: actions/checkout@v4
       - name: Verify the proposal and publish the two approved HTML files
