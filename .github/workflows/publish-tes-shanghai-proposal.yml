@@ -1,7 +1,7 @@
-name: Update TES Shanghai four-month advisory proposal
+name: Update TES Shanghai advisory package price
 on:
   push:
-    branches: [content/tes-shanghai-four-month-20261209]
+    branches: [content/tes-shanghai-package-price-20261209]
     paths:
       - site/public/proposal/index.html
       - site/public/proposal/tes-shanghai-ai-advisory/index.html
@@ -16,10 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      PAGE_HASH: b276d76f7ff1830d03effc455c8acabe622ce08fbfb156c84707744e8e88923f
+      PAGE_HASH: 21fc2ac8ff833a5c6ea7ab2e1a26a78f4d2504a3587e264c4745df589a6f50c5
       INDEX_HASH: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
-      PREVIOUS_INDEX: 625c00c93f11615a3c864c117fdfa37698fd3bf1062c17498fb69f3a41874201
-      PREVIOUS_PAGE: 177477c22b2fa62e3059c7ac079506dcb561eeba57dd4755b39324f350b66c6d
+      PREVIOUS_INDEX: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
+      PREVIOUS_PAGE: b276d76f7ff1830d03effc455c8acabe622ce08fbfb156c84707744e8e88923f
     steps:
       - uses: actions/checkout@v4
       - name: Verify the proposal and publish the two approved HTML files
