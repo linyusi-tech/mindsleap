@@ -1,0 +1,83 @@
+name: Publish TES Shanghai advisory proposal
+on:
+  push:
+    branches: [content/tes-shanghai-ai-proposal-20261209]
+    paths:
+      - site/public/proposal/index.html
+      - site/public/proposal/tes-shanghai-ai-advisory/index.html
+      - .github/workflows/publish-tes-shanghai-proposal.yml
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PAGE_HASH: 177477c22b2fa62e3059c7ac079506dcb561eeba57dd4755b39324f350b66c6d
+      INDEX_HASH: c6d293a11fdcd1df019cdc7d580aca20de990e5eba50b1c9d61e649c1b56b745
+      PREVIOUS_INDEX: 1a0aaeb6751a00ddc4b93016d621e9c4d4e2f34d58042f0268ec757145a4ee1b
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the proposal and publish the two approved HTML files
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          root=site/public/proposal
+          slug=tes-shanghai-ai-advisory
+          echo "$PAGE_HASH  $root/$slug/index.html" | sha256sum -c
+          echo "$INDEX_HASH  $root/index.html" | sha256sum -c
+          grep -Fq '<script src="/proposal/password-gate.js"></script>' "$root/$slug/index.html"
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+          opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -p "$SSH_PORT")
+          target="$SSH_USER@$SSH_HOST"
+          stage="/www/wwwroot/mindsleap-backups/tes-shanghai-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          scp -q -P "$SSH_PORT" "$root/$slug/index.html" "$target:$stage/page.html"
+          scp -q -P "$SSH_PORT" "$root/index.html" "$target:$stage/listing.html"
+          ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$INDEX_HASH' '$PREVIOUS_INDEX'" <<'PUBLISH'
+          set -euo pipefail
+          stage=$1
+          root=/www/wwwroot/mindsleap/site/public/proposal
+          deck="$root/tes-shanghai-ai-advisory"
+          current=$(sha256sum "$root/index.html" | cut -d' ' -f1)
+          if [[ "$current" != "$4" && "$current" != "$3" ]]; then
+            echo 'The production directory changed. Reconcile before retrying.' >&2
+            exit 1
+          fi
+          echo "$2  $stage/page.html" | sha256sum -c
+          echo "$3  $stage/listing.html" | sha256sum -c
+          if [[ -e "$deck/index.html" ]]; then
+            echo "$2  $deck/index.html" | sha256sum -c
+          fi
+          cp -p "$root/index.html" "$stage/previous-index.html"
+          mkdir -p "$deck"
+          install -m 644 "$stage/page.html" "$deck/.index-next"
+          mv -f "$deck/.index-next" "$deck/index.html"
+          install -m 644 "$stage/listing.html" "$root/.tes-index-next"
+          mv -f "$root/.tes-index-next" "$root/index.html"
+          pm2 restart mindsleap-main --update-env >/dev/null
+          PUBLISH
+      - name: Verify both public responses
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            if curl -fsSL --max-time 25 'https://www.mindsleap.cn/proposal' -o /tmp/tes-dir.html &&
+               curl -fsSL --max-time 25 'https://www.mindsleap.cn/proposal/tes-shanghai-ai-advisory/index.html' -o /tmp/tes-deck.html &&
+               echo "$INDEX_HASH  /tmp/tes-dir.html" | sha256sum -c &&
+               echo "$PAGE_HASH  /tmp/tes-deck.html" | sha256sum -c; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
