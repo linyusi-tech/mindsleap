@@ -1,0 +1,98 @@
+name: Publish Viking AI advisory proposal
+on:
+  push:
+    branches: [content/viking-ai-advisory-20261211]
+    paths:
+      - site/public/proposal/index.html
+      - site/public/proposal/viking-ai-advisory/index.html
+      - .github/workflows/publish-viking-proposal.yml
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PAGE_HASH: 0740af8e4d4cb9f8adfdd338073db2be5e2f6d87917f9bdc645b38d3073905cc
+      INDEX_HASH: 9d81ecf5e3efbd5cd9c142ff56956a18e01604120722262bd9d5f817ccd7e6b9
+      PREVIOUS_INDEX: 0814906b6f6b34079e266052edc5a5237b004fbc1c171d503766bfcb9b354096
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the proposal and publish the two approved HTML files
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          root=site/public/proposal
+          slug=viking-ai-advisory
+          echo "$PAGE_HASH  $root/$slug/index.html" | sha256sum -c
+          echo "$INDEX_HASH  $root/index.html" | sha256sum -c
+          grep -Fq '<script src="/proposal/password-gate.js"></script>' "$root/$slug/index.html"
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+          opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -p "$SSH_PORT")
+          target="$SSH_USER@$SSH_HOST"
+          stage="/www/wwwroot/mindsleap-backups/viking-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          retry_transfer() {
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then return 0; fi
+              echo "Connection or transfer attempt $attempt failed; retrying." >&2
+              sleep 4
+            done
+            return 1
+          }
+          echo 'Preparing the staging directory'
+          retry_transfer timeout 60 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          transfer_opts=(-q -C -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -P "$SSH_PORT")
+          echo 'Uploading the proposal HTML'
+          retry_transfer timeout 120 scp "${transfer_opts[@]}" "$root/$slug/index.html" "$target:$stage/page.html"
+          echo 'Uploading the proposal directory'
+          retry_transfer timeout 60 scp "${transfer_opts[@]}" "$root/index.html" "$target:$stage/listing.html"
+          echo 'Verifying and installing the final proposal'
+          timeout 90 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$INDEX_HASH' '$PREVIOUS_INDEX'" <<'PUBLISH'
+          set -euo pipefail
+          stage=$1
+          root=/www/wwwroot/mindsleap/site/public/proposal
+          deck="$root/viking-ai-advisory"
+          current=$(sha256sum "$root/index.html" | cut -d' ' -f1)
+          if [[ "$current" != "$4" && "$current" != "$3" ]]; then
+            echo 'The production directory changed. Reconcile before retrying.' >&2
+            exit 1
+          fi
+          echo "$2  $stage/page.html" | sha256sum -c
+          echo "$3  $stage/listing.html" | sha256sum -c
+          if [[ -e "$deck/index.html" ]]; then
+            echo "$2  $deck/index.html" | sha256sum -c
+            cp -p "$deck/index.html" "$stage/previous-page.html"
+          fi
+          cp -p "$root/index.html" "$stage/previous-index.html"
+          mkdir -p "$deck"
+          install -m 644 "$stage/page.html" "$deck/.index-next"
+          mv -f "$deck/.index-next" "$deck/index.html"
+          install -m 644 "$stage/listing.html" "$root/.viking-index-next"
+          mv -f "$root/.viking-index-next" "$root/index.html"
+          pm2 restart mindsleap-main --update-env >/dev/null
+          PUBLISH
+      - name: Verify both public responses
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..12}; do
+            if curl -fsSL --max-time 25 'https://www.mindsleap.cn/proposal' -o /tmp/viking-dir.html &&
+               curl -fsSL --max-time 25 'https://www.mindsleap.cn/proposal/viking-ai-advisory/index.html' -o /tmp/viking-deck.html &&
+               echo "$INDEX_HASH  /tmp/viking-dir.html" | sha256sum -c &&
+               echo "$PAGE_HASH  /tmp/viking-deck.html" | sha256sum -c; then
+              exit 0
+            fi
+            sleep 5
+          done
+          exit 1
