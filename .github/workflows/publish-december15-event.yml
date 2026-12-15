@@ -4,7 +4,7 @@ on:
     branches: [content/shanghai-ai-event-20261215]
     paths:
       - site/public/event/2026december15/**
-      - scripts/december15-event-route.py
+      - scripts/december15-event-update.*
       - .github/workflows/publish-december15-event.yml
 permissions:
   contents: read
@@ -14,16 +14,16 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 6
     env:
-      PAGE_HASH: 8da09ce5929ebf5c3891c0c434966fd6603b61da84f277e5966e77598c9b9e7c
+      PAGE_HASH: ea5c43b9f70234e8ed4bb8c9fc53240d3b5264f1c80447ddb8764dbcfe62037a
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
             site/public/event/2026december15
             scripts
-      - name: Publish only the invitation and its exact short URL
+      - name: Update only the invitation from its verified existing version
         shell: bash
         env:
           SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
@@ -32,57 +32,37 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
         run: |
           set -euo pipefail
-          page=site/public/event/2026december15/index.html
-          echo "$PAGE_HASH  $page" | sha256sum -c
+          echo "$PAGE_HASH  site/public/event/2026december15/index.html" | sha256sum -c
+          tar -czf /tmp/event-update.tgz -C scripts december15-event-update.py december15-event-update.json.gz
+          bundle_hash=$(sha256sum /tmp/event-update.tgz | cut -d ' ' -f 1)
           install -d -m 700 ~/.ssh
           (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
           ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
           opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$SSH_PORT")
-          copy_opts=(-q -C -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -P "$SSH_PORT")
           target="$SSH_USER@$SSH_HOST"
-          stage="/www/wwwroot/mindsleap-backups/event-december15-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          retry() { for attempt in 1 2 3; do if "$@"; then return 0; fi; sleep 4; done; return 1; }
-          echo 'Preparing verified invitation from the earlier upload'
-          prior_page=/www/wwwroot/mindsleap-backups/event-december15-49489346355-1/page.html
-          retry timeout 60 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage' && echo '$PAGE_HASH  $prior_page' | sha256sum -c && cp '$prior_page' '$stage/page.html'"
-          echo 'Sending the small route script over SSH'
-          route_hash=$(sha256sum scripts/december15-event-route.py | cut -d ' ' -f 1)
+          stage="/www/wwwroot/mindsleap-backups/event-december15-update-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo 'Transferring the compressed invitation changes'
           for attempt in 1 2 3; do
-            if timeout 45 ssh "${opts[@]}" "$target" "cat > '$stage/event-route.py'" < scripts/december15-event-route.py; then break; fi
+            if timeout 75 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage' && cat > '$stage/update.tgz'" < /tmp/event-update.tgz; then break; fi
             if [[ "$attempt" == 3 ]]; then exit 1; fi
-            sleep 4
+            sleep 3
           done
-          echo 'Applying the exact invitation route'
-          timeout 150 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$route_hash'" <<'PUBLISH'
+          timeout 60 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$bundle_hash' '$PAGE_HASH'" <<'UPDATE'
           set -euo pipefail
           stage=$1
-          site=/www/wwwroot/mindsleap/site
-          event="$site/public/event/2026december15"
-          echo "$2  $stage/page.html" | sha256sum -c
-          echo "$3  $stage/event-route.py" | sha256sum -c
-          if [[ -e "$event/index.html" ]]; then
-            echo "$2  $event/index.html" | sha256sum -c
-            cp -p "$event/index.html" "$stage/previous-page.html"
-          fi
-          python3 "$stage/event-route.py" "$site" --backup "$stage/route-before"
-          mkdir -p "$event"
-          install -m 644 "$stage/page.html" "$event/.index-next"
-          mv -f "$event/.index-next" "$event/index.html"
-          pm2 restart mindsleap-main --update-env >/dev/null
-          PUBLISH
-      - name: Verify the exact invitation URLs
+          page=/www/wwwroot/mindsleap/site/public/event/2026december15/index.html
+          echo "$2  $stage/update.tgz" | sha256sum -c
+          tar -xzf "$stage/update.tgz" -C "$stage"
+          python3 "$stage/december15-event-update.py" "$page" "$stage/december15-event-update.json.gz" "$stage/previous-index.html"
+          echo "$3  $page" | sha256sum -c
+          UPDATE
+      - name: Verify the updated invitation
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in {1..12}; do
-            if curl -fsSL --max-time 25 'https://mindsleap.cn/event/2026december15' -o /tmp/event-short.html &&
-               curl -fsSL --max-time 25 'https://www.mindsleap.cn/event/2026december15/index.html' -o /tmp/event-index.html &&
-               echo "$PAGE_HASH  /tmp/event-short.html" | sha256sum -c &&
-               echo "$PAGE_HASH  /tmp/event-index.html" | sha256sum -c; then
-              curl -fsSL --max-time 25 'https://www.mindsleap.cn/zh' -o /dev/null
-              curl -fsSL --max-time 25 'https://www.mindsleap.cn/proposal' -o /dev/null
-              exit 0
-            fi
-            sleep 5
+          for attempt in {1..8}; do
+            if curl -fsSL --max-time 20 'https://mindsleap.cn/event/2026december15' -o /tmp/event.html &&
+               echo "$PAGE_HASH  /tmp/event.html" | sha256sum -c; then exit 0; fi
+            sleep 4
           done
           exit 1
