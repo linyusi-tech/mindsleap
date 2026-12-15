@@ -64,6 +64,6 @@ export default function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/case/:path*",
-    "/((?!api|_next|_vercel|design-system|decks|case-login|product|program|proposal|poster|menu|manuals|codex-installation|marketing(?:/|$)|office(?:/|$)|.*\\..*).*)",
+    "/((?!event/2026december15(?:/|$)|api|_next|_vercel|design-system|decks|case-login|product|program|proposal|poster|menu|manuals|codex-installation|marketing(?:/|$)|office(?:/|$)|.*\\..*).*)",
   ],
 };

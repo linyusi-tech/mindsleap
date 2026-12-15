@@ -56,6 +56,10 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return {
       beforeFiles: [
+        { source: "/proposal/asahi-new-retail-study-tour", destination: "/proposal/asahi-new-retail-study-tour/index.html" },
+        { source: "/proposal/asahi-new-retail-study-tour/", destination: "/proposal/asahi-new-retail-study-tour/index.html" },
+        { source: "/event/2026december15", destination: "/event/2026december15/index.html" },
+        { source: "/event/2026december15/", destination: "/event/2026december15/index.html" },
         { source: "/poster/future-founders-winter-camp", destination: "/poster/future-founders-winter-camp/index.html" },
         { source: "/poster/future-founders-winter-camp/", destination: "/poster/future-founders-winter-camp/index.html" },
         { source: "/poster/ai-native-organization-program", destination: "/poster/ai-native-organization-program/index.html" },
