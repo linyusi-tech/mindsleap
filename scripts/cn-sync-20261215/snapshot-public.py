@@ -18,7 +18,6 @@ archive=out/'snapshot.tar.gz'
 with tarfile.open(archive,'w:gz') as tar:
     data=json.dumps(report,ensure_ascii=False,indent=2).encode()
     item=tarfile.TarInfo('manifest.json');item.size=len(data);tar.addfile(item,io.BytesIO(data))
-    for name in changed:tar.add(root/name,arcname='public/'+name,recursive=False)
     for name in ['next.config.ts','src/middleware.ts','.next/routes-manifest.json','.next/server/middleware-manifest.json']:
         p=site/name
         if p.is_file():tar.add(p,arcname='routing/'+name,recursive=False)
