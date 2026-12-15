@@ -1,0 +1,14 @@
+{
+  "files": {
+    "site/public/decks/Yusi/ai-marketing-practice/index.html": "4b9b456d0637b9477f9c456cd4296a9e90ab6ba201733dc7a5b972806e51443b",
+    "site/public/decks/Yusi/ai-marketing-practice/ai-marketing-practice.pdf": "0e0baa006e12a39af66eb06eaf57d97e86491db0b161210916ac3a4a382b2142",
+    "site/public/decks/Yusi/ai-marketing-practice/practice-tasks.html": "7bf5636ad3e19cb495f96cf40f7c48ea503cdb95ed3fe3b5d444b2741af892bb",
+    "site/public/decks/Yusi/ai-marketing-practice/event-ai-guide.html": "6bff30f8649587a5f699cf97bca2ae245b50ff67ec23041dbf41b4367860ca2e",
+    "site/public/decks/index.html": "67716ad91031bd726fa14fa2eaa2afd8026329efd9547c98142c160584a866a5",
+    "site/public/decks/Yusi/index.html": "159d99e683cc6c16397bd277fdc96d2d36ab24cafeed9d19640edea4ad604534"
+  },
+  "before": {
+    "site/public/decks/index.html": "97bd985d8aa8358dd4f19ed9224a5e7e226e4a6cbbd8414b7618c8f485f7b154",
+    "site/public/decks/Yusi/index.html": "b4c03a4836341a3bc7a251b92c34c1379889694bfe63a77e2b4a7bd537ec7523"
+  }
+}

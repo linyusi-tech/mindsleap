@@ -1,0 +1,95 @@
+name: Publish Yusi AI marketing practice deck
+on:
+  push:
+    branches: [content/ai-marketing-deck-20261215]
+    paths:
+      - site/public/decks/index.html
+      - site/public/decks/Yusi/index.html
+      - site/public/decks/Yusi/ai-marketing-practice/**
+      - scripts/marketing-deck-*
+      - .github/workflows/publish-marketing-deck.yml
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            site/public/decks/Yusi/ai-marketing-practice
+            scripts
+      - name: Upload the verified deck package in resumable parts
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          python3 - <<'VERIFY'
+          import hashlib,json,pathlib
+          m=json.loads(pathlib.Path('scripts/marketing-deck-release.json').read_text())
+          for name,digest in m['files'].items():
+              assert hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest()==digest,name
+          print('All 6 content files verified.')
+          VERIFY
+          tar -czf /tmp/marketing-deck.tgz site/public/decks/Yusi/ai-marketing-practice site/public/decks/Yusi/index.html site/public/decks/index.html scripts/marketing-deck-publish.py scripts/marketing-deck-release.json
+          bundle_hash=$(sha256sum /tmp/marketing-deck.tgz | cut -d ' ' -f 1)
+          mkdir -p /tmp/marketing-parts
+          split -b 1048576 -d -a 3 /tmp/marketing-deck.tgz /tmp/marketing-parts/part-
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+          opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$SSH_PORT")
+          target="$SSH_USER@$SSH_HOST"
+          stage="/www/wwwroot/mindsleap-backups/marketing-deck-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          timeout 45 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          upload_part() {
+            local file=$1 name digest
+            name=$(basename "$file")
+            digest=$(sha256sum "$file" | cut -d ' ' -f 1)
+            for attempt in 1 2 3; do
+              if timeout 90 ssh "${opts[@]}" "$target" "cat > '$stage/$name.next' && echo '$digest  $stage/$name.next' | sha256sum -c && mv '$stage/$name.next' '$stage/$name'" < "$file"; then return 0; fi
+              sleep 3
+            done
+            return 1
+          }
+          pids=()
+          for file in /tmp/marketing-parts/part-*; do
+            upload_part "$file" &
+            pids+=("$!")
+            if [[ ${#pids[@]} == 4 ]]; then
+              for pid in "${pids[@]}"; do wait "$pid"; done
+              pids=()
+            fi
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          timeout 90 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$bundle_hash'" <<'PUBLISH'
+          set -euo pipefail
+          stage=$1
+          cat "$stage"/part-* > "$stage/release.tgz"
+          echo "$2  $stage/release.tgz" | sha256sum -c
+          tar -xzf "$stage/release.tgz" -C "$stage"
+          python3 "$stage/scripts/marketing-deck-publish.py" "$stage" /www/wwwroot/mindsleap "$stage/previous"
+          pm2 restart mindsleap-main --update-env >/dev/null
+          PUBLISH
+      - name: Verify the new deck and catalog entries
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..10}; do
+            if curl -fsSL --max-time 20 https://www.mindsleap.cn/decks -o /tmp/decks.html &&
+               cmp /tmp/decks.html site/public/decks/index.html &&
+               curl -fsSL --max-time 20 https://www.mindsleap.cn/decks/Yusi/index.html -o /tmp/yusi.html &&
+               cmp /tmp/yusi.html site/public/decks/Yusi/index.html &&
+               curl -fsSIL --max-time 20 https://www.mindsleap.cn/decks/Yusi/ai-marketing-practice/index.html >/dev/null &&
+               curl -fsSIL --max-time 20 https://www.mindsleap.cn/decks/Yusi/ai-marketing-practice/ai-marketing-practice.pdf >/dev/null; then exit 0; fi
+            sleep 4
+          done
+          exit 1
