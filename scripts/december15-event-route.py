@@ -55,7 +55,7 @@ for(const p of [target,target+'/'])if(!new RegExp(r.regex).test(p)||r.destinatio
 for(const p of unchanged)if(new RegExp(r.regex).test(p))throw Error('Invitation rewrite too broad: '+p);
 console.log('Verified exact invitation route and 18 unchanged route matches.');
 '''
-    subprocess.run(['node','-e',checks],input=json.dumps({'before':before,'after':after,'routes':routes,'target':target,'destination':destination}),text=True,check=True)
+    subprocess.run(['node','-e',checks],input=json.dumps({'before':before,'after':after,'routes':routes,'target':target,'destination':destination}),universal_newlines=True,check=True)
     changes[middleware_file]=(json.dumps(after,ensure_ascii=False)+'\n').encode()
     changes[routes_file]=(json.dumps(routes,ensure_ascii=False)+'\n').encode()
 
