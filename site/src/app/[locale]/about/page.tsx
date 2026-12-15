@@ -3,6 +3,7 @@ import JsonLd from "@/components/shared/JsonLd";
 import AboutContent from "@/components/about/AboutContent";
 import { asGeoLocale, brandSummary } from "@/lib/geo";
 import { getSiteUrl } from "@/lib/site";
+import { coreTeam } from "@/lib/coreTeam";
 
 type Props = {
   params: Promise<{ locale: string }>;
@@ -32,6 +33,15 @@ export default async function AboutPage({ params }: Props) {
     mainEntity: {
       "@id": `${siteUrl}/#organization`,
     },
+    mentions: coreTeam.map((member) => ({
+      "@type": "Person",
+      "@id": `${siteUrl}/${currentLocale}/about#${member.id}`,
+      name: member[currentLocale].name,
+      jobTitle: member[currentLocale].role,
+      description: member[currentLocale].paragraphs.join(" "),
+      image: `${siteUrl}${member.image}`,
+      worksFor: { "@id": `${siteUrl}/#organization` },
+    })),
   };
 
   return (

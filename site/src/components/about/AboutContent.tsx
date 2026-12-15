@@ -1,6 +1,7 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
+import CoreTeamMembers from "@/components/about/CoreTeamMembers";
 import { motion } from "framer-motion";
 import Image from "next/image";
 import SectionTitle from "@/components/shared/SectionTitle";
@@ -32,6 +33,7 @@ const acceleratorIcons = [
 ];
 
 export default function AboutContent() {
+  const locale = useLocale() === "en" ? "en" : "zh";
   const t = useTranslations("about");
   const h = useTranslations("aboutHero");
   const missionSubText = t("missionSubText");
@@ -52,6 +54,18 @@ export default function AboutContent() {
       heading: h("slide2Heading"),
       subtitle: h("slide2Subtitle"),
       image: "/images/hero/slide-2.jpg",
+    },
+    {
+      title: h("officeTitle"),
+      heading: h("officeHeading"),
+      subtitle: h("officeSubtitle"),
+      image: "/images/about/office-pic0270.webp",
+    },
+    {
+      title: h("trainingTitle"),
+      heading: h("trainingHeading"),
+      subtitle: h("trainingSubtitle"),
+      image: "/images/about/training-pic0274.webp",
     },
   ];
 
@@ -135,10 +149,10 @@ export default function AboutContent() {
         </div>
       </section>
 
-      {/* Founders */}
-      <section className="py-20 bg-white">
+      {/* Core team */}
+      <section id="core-team" className="scroll-mt-24 py-20 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <SectionTitle title={t("founders")} />
+          <SectionTitle title={locale === "zh" ? "核心团队" : "Core Team"} />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-12 mt-12">
             {/* Lincoln */}
@@ -189,6 +203,7 @@ export default function AboutContent() {
               </p>
             </motion.div>
           </div>
+          <CoreTeamMembers locale={locale} />
         </div>
       </section>
 

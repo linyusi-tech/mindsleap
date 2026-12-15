@@ -11,8 +11,8 @@ const slides = [
     headingKey: "brandHeading",
     ctaKey: "brandCta",
     href: "/services",
-    image: "/images/hero/AI-Native-Conference-team.jpg",
-    bgPosition: "center 30%",
+    image: "/images/hero/office-pic0268.webp",
+    bgPosition: "center 55%",
   },
   {
     titleKey: "slide5Title",
