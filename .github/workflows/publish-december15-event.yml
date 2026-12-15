@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     env:
-      PAGE_HASH: ea5c43b9f70234e8ed4bb8c9fc53240d3b5264f1c80447ddb8764dbcfe62037a
+      PAGE_HASH: 78132779e8e8b7cba2a77db5a098b003a20cef4fe21609353cab1762938dfb14
     steps:
       - uses: actions/checkout@v4
         with:
