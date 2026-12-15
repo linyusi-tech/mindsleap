@@ -1,0 +1,48 @@
+name: Snapshot latest CN public website for local synchronization
+on:
+  push:
+    branches: [maintenance/cn-public-snapshot-20261215]
+    paths:
+      - scripts/cn-sync-20261215/**
+      - .github/workflows/snapshot-cn-public-20261215.yml
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/cn-sync-20261215
+      - name: Capture changed public files without modifying the live site
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+          opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$SSH_PORT")
+          copy_opts=(-q -C -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -P "$SSH_PORT")
+          target="$SSH_USER@$SSH_HOST"
+          stage="/www/wwwroot/mindsleap-backups/public-sync-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          retry() { for attempt in 1 2 3; do if "$@"; then return 0; fi; sleep 4; done; return 1; }
+          retry timeout 60 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          retry timeout 90 scp "${copy_opts[@]}" scripts/cn-sync-20261215/* "$target:$stage/"
+          retry timeout 240 ssh "${opts[@]}" "$target" "python3 '$stage/snapshot-public.py' /www/wwwroot/mindsleap/site '$stage/local-public-manifest.json' '$stage/output' '$stage/sync-public.pem'"
+          mkdir -p snapshot
+          retry timeout 240 scp "${copy_opts[@]}" "$target:$stage/output/snapshot.enc" "$target:$stage/output/envelope.enc" snapshot/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cn-public-snapshot-20261215
+          path: snapshot/*.enc
+          retention-days: 1
+          if-no-files-found: error
