@@ -42,15 +42,24 @@ jobs:
           target="$SSH_USER@$SSH_HOST"
           stage="/www/wwwroot/mindsleap-backups/event-december15-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           retry() { for attempt in 1 2 3; do if "$@"; then return 0; fi; sleep 4; done; return 1; }
-          retry timeout 60 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
-          retry timeout 120 scp "${copy_opts[@]}" "$page" "$target:$stage/page.html"
-          retry timeout 60 scp "${copy_opts[@]}" scripts/december15-event-route.py "$target:$stage/event-route.py"
-          timeout 150 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH'" <<'PUBLISH'
+          echo 'Preparing verified invitation from the earlier upload'
+          prior_page=/www/wwwroot/mindsleap-backups/event-december15-49489346355-1/page.html
+          retry timeout 60 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage' && echo '$PAGE_HASH  $prior_page' | sha256sum -c && cp '$prior_page' '$stage/page.html'"
+          echo 'Sending the small route script over SSH'
+          route_hash=$(sha256sum scripts/december15-event-route.py | cut -d ' ' -f 1)
+          for attempt in 1 2 3; do
+            if timeout 45 ssh "${opts[@]}" "$target" "cat > '$stage/event-route.py'" < scripts/december15-event-route.py; then break; fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep 4
+          done
+          echo 'Applying the exact invitation route'
+          timeout 150 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$PAGE_HASH' '$route_hash'" <<'PUBLISH'
           set -euo pipefail
           stage=$1
           site=/www/wwwroot/mindsleap/site
           event="$site/public/event/2026december15"
           echo "$2  $stage/page.html" | sha256sum -c
+          echo "$3  $stage/event-route.py" | sha256sum -c
           if [[ -e "$event/index.html" ]]; then
             echo "$2  $event/index.html" | sha256sum -c
             cp -p "$event/index.html" "$stage/previous-page.html"
