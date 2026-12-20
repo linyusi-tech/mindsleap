@@ -1,0 +1,111 @@
+name: Publish Christmas event on China site
+on:
+  push:
+    branches: [content/christmas-20261220]
+    paths:
+      - scripts/christmas-2026/**
+      - .github/workflows/publish-christmas-2026.yml
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/christmas-2026
+      - name: Transfer verified event files in resumable parts
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          cd scripts/christmas-2026
+          sha256sum -c transfer.txt
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+          opts=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$SSH_PORT")
+          target="$SSH_USER@$SSH_HOST"
+          stage="/www/wwwroot/mindsleap-backups/christmas-20261220-32abf381"
+          ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          split -b 1048576 -d -a 3 pages.enc part-
+          upload_part() {
+            local file=$1 digest
+            digest=$(sha256sum "$file" | cut -d ' ' -f 1)
+            for attempt in 1 2 3; do
+              if timeout 150 ssh "${opts[@]}" "$target" "cd '$stage' && (echo '$digest  $file' | sha256sum -c --status 2>/dev/null || (cat > '$file.next' && echo '$digest  $file.next' | sha256sum -c && mv '$file.next' '$file'))" < "$file"; then return 0; fi
+              sleep 3
+            done
+            return 1
+          }
+          pids=()
+          for file in part-*; do
+            upload_part "$file" &
+            pids+=("$!")
+            if [[ ${#pids[@]} == 4 ]]; then
+              for pid in "${pids[@]}"; do wait "$pid"; done
+              pids=()
+            fi
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          tar -czf meta.tgz route.py verify.txt transfer.txt envelope.enc
+          upload_part meta.tgz
+          echo "stage=$stage" >> "$GITHUB_ENV"
+          echo "metahash=$(sha256sum meta.tgz | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+      - name: Add only the Christmas pages and exact URL
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+        run: |
+          set -euo pipefail
+          timeout 180 ssh -o BatchMode=yes -o ConnectTimeout=25 -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "bash -s -- '$stage' '$metahash'" <<'DEPLOY'
+          set -euo pipefail
+          cd "$1"
+          echo "$2  meta.tgz" | sha256sum -c
+          tar -xzf meta.tgz
+          cat part-[0-9][0-9][0-9] > pages.enc
+          sha256sum -c transfer.txt
+          key=/www/wwwroot/mindsleap-backups/public-sync-50589270678-1/output/event.pem
+          openssl pkeyutl -decrypt -inkey "$key" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in envelope.enc | openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -pass stdin -in pages.enc | tar -xzf - index.html memories.html
+          sha256sum -c verify.txt
+          site=/www/wwwroot/mindsleap/site
+          event="$site/public/2026Christmas"
+          if [[ -e "$event" ]]; then
+            (cd "$event" && sha256sum -c "$1/verify.txt")
+          fi
+          python3 route.py "$site" --backup "$1/before"
+          if [[ ! -d "$event" ]]; then
+            tmp=$(mktemp -d "$site/public/.christmas-XXXXXXXX")
+            install -m 644 index.html memories.html "$tmp/"
+            chmod 755 "$tmp"
+            mv -T "$tmp" "$event"
+          fi
+          pm2 restart mindsleap-main --update-env >/dev/null
+          for n in {1..20}; do
+            if curl -fsS --max-time 8 -H 'Host: mindsleap.cn' http://127.0.0.1:3000/2026Christmas -o local-check.html && cmp local-check.html index.html; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+          DEPLOY
+      - name: Verify public page, memories and existing site
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in {1..4}; do
+            if curl -fsSL --max-time 45 'https://mindsleap.cn/2026Christmas' -o index.html &&
+               curl -fsSL --max-time 180 'https://mindsleap.cn/2026Christmas/memories.html' -o memories.html &&
+               sha256sum -c scripts/christmas-2026/verify.txt &&
+               curl -fsSL --max-time 35 https://mindsleap.cn/zh -o /dev/null; then exit 0; fi
+            sleep 4
+          done
+          exit 1
