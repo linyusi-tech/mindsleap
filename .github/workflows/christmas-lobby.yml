@@ -1,0 +1,33 @@
+name: Feature MindsLeap and add photo mode to the Christmas lobby
+on:
+  push:
+    branches: [content/christmas-lobby-20261220]
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: Update verified lobby page and retain previous version
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
+          page=/www/wwwroot/mindsleap/site/public/2026Christmas/index.html
+          before=/www/wwwroot/mindsleap-backups/christmas-20261220-32abf381/previous-lobby.html
+          ssh -o BatchMode=yes -o ConnectTimeout=30 -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "python3 - '$page' '$before' && curl -fsS --max-time 45 -H 'Host: mindsleap.cn' 'http://127.0.0.1:3000/2026Christmas/index.html' | cmp - '$page'" < scripts/christmas-lobby.py
+          curl -fsSI --retry 2 --max-time 30 'https://mindsleap.cn/2026Christmas/index.html' >/dev/null
