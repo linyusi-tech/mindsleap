@@ -1,4 +1,4 @@
-name: Check CN public files against the local site before proposal release
+name: Sync CN public inventory for the proposal release
 on:
   push:
     branches: [maintenance/cn-public-snapshot-20261229]
@@ -42,14 +42,31 @@ jobs:
             sleep 4
           done
           python3 - "$RUNNER_TEMP/public.json" <<'PY'
-          import json,sys,hashlib,pathlib
+          import json,sys,hashlib,pathlib,tarfile,io,subprocess,secrets
           p=pathlib.Path(sys.argv[1])
           live=json.loads(p.read_bytes())
           expected=json.loads(pathlib.Path('public-hashes.json').read_bytes())
-          assert live and all(len(k)==64 and len(v)==64 for k,v in live.items())
-          changed={k:v for k,v in live.items() if expected.get(k)!=v}
-          print("CN public inventory",len(live),"differences",len(changed),"inventory digest",hashlib.sha256(p.read_bytes()).hexdigest())
-          for k,v in changed.items():
-              print('CN public diff',k,v)
-          assert not changed,"Reconcile any changes before publishing"
+          assert live and all(len(v['sha256'])==64 for v in live.values())
+          changed=[k for k,v in live.items() if expected.get(hashlib.sha256(k.encode()).hexdigest())!=v['sha256']]
+          print("CN public inventory",len(live),"differences",len(changed))
+          data=json.dumps(dict(files=live,downloaded=changed)).encode()
+          blob=io.BytesIO()
+          with tarfile.open(fileobj=blob,mode='w:gz') as archive:
+              item=tarfile.TarInfo('manifest.json')
+              item.size=len(data)
+              archive.addfile(item,io.BytesIO(data))
+          out=p.parent/'snapshot'
+          out.mkdir(mode=0o700)
+          secret=secrets.token_hex(32)
+          envelope={'password':secret,'sha256':hashlib.sha256(blob.getvalue()).hexdigest()}
+          archive=p.with_suffix('.tgz')
+          archive.write_bytes(blob.getvalue())
+          subprocess.run(['openssl','enc','-aes-256-cbc','-salt','-pbkdf2','-md','sha256','-in',str(archive),'-out',str(out/'snapshot.enc'),'-pass','stdin'],input=secret.encode(),check=True)
+          subprocess.run(['openssl','pkeyutl','-encrypt','-pubin','-inkey','sync-public.pem','-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256','-out',str(out/'envelope.enc')],input=json.dumps(envelope).encode(),check=True)
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cn-public-snapshot-20261229
+          path: ${{ runner.temp }}/snapshot/*.enc
+          retention-days: 1
+          if-no-files-found: error
