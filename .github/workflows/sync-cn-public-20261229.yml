@@ -1,0 +1,55 @@
+name: Check CN public files against the local site before proposal release
+on:
+  push:
+    branches: [maintenance/cn-public-snapshot-20261229]
+    paths:
+      - scripts/cn-sync-20261229/**
+      - .github/workflows/sync-cn-public-20261229.yml
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/cn-sync-20261229
+          persist-credentials: false
+      - name: Compare the inventory of public static files without writing to production
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          cd scripts/cn-sync-20261229
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          unset SSH_PRIVATE_KEY
+          for n in 1 2 3; do
+            ssh-keyscan -T 15 -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts && break
+            sleep 3
+          done
+          opts=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$SSH_PORT")
+          for n in 1 2 3; do
+            timeout 125 ssh "${opts[@]}" "$SSH_USER@$SSH_HOST" 'python3 -' < public-inventory.py > "$RUNNER_TEMP/public.json" && break
+            sleep 4
+          done
+          python3 - "$RUNNER_TEMP/public.json" <<'PY'
+          import json,sys,hashlib,pathlib
+          p=pathlib.Path(sys.argv[1])
+          live=json.loads(p.read_bytes())
+          expected=json.loads(pathlib.Path('public-hashes.json').read_bytes())
+          assert live and all(len(k)==64 and len(v)==64 for k,v in live.items())
+          changed={k:v for k,v in live.items() if expected.get(k)!=v}
+          print("CN public inventory",len(live),"differences",len(changed),"inventory digest",hashlib.sha256(p.read_bytes()).hexdigest())
+          for k,v in changed.items():
+              print('CN public diff',k,v)
+          assert not changed,"Reconcile any changes before publishing"
+          PY
