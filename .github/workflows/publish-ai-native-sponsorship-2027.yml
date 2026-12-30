@@ -82,21 +82,38 @@ jobs:
           file="$deck/index.html"
           test -f "$file" && test ! -L "$file"
           echo "1a477c6e6445d9626b73f34d6b2e653decccd6e30137c2c26bb1d7b70b17d466  $root/password-gate.js" | sha256sum -c
-          cmp listing.html "$root/index.html"
+          catalog="$root/index.html"
+          test -f "$catalog" && test ! -L "$catalog"
           grep -Fq '<script src="/proposal/password-gate.js"></script>' page.html
+          grep -Fq '<script src="/proposal/password-gate.js"></script>' listing.html
           grep -Fq '<html class="proposal-locked"' page.html
           grep -Fq 'id="printCopy"' page.html
           grep -Fq 'id="download"' page.html
-          grep -Fq '首届大会及往期其他活动均重点邀请' page.html
-          if ! cmp -s "$file" page.html; then
-            echo "b3dab67fcc70ac5c870295985ce8e375a3773f782fff6688c2973d0d2e8b78ce  $file" | sha256sum -c
-            cp -p "$file" previous-page.html
-            next=$(mktemp "$deck/.refresh-XXXXXXXX")
-            install -m 644 page.html "$next"
-            cmp "$next" page.html
-            cmp previous-page.html "$file"
-            mv -fT "$next" "$file"
-          fi
+          grep -Fq '首届超过 300 人到场' page.html
+          grep -Fq '第二届计划扩大到 500 人' page.html
+          grep -Fq '计划将大会规模扩大到 500 人' listing.html
+          grep -Fq '/proposal/ai-native-enterprise-2027-sponsorship/index.html#1' listing.html
+          cmp -s "$file" page.html || echo "c9794af900e4b8d99dc63a046bf89e14d45494b0c89123aa6a13eed43a91abbe  $file" | sha256sum -c
+          cmp -s "$catalog" listing.html || echo "a8bd6ae77d82b58998f187a34f46640f4ea1da3d74330a04bb82a06f050b64b8  $catalog" | sha256sum -c
+          cp -p "$file" previous-page.html
+          cp -p "$catalog" previous-listing.html
+          swap_copy() {
+            local source=$1 target=$2 previous=$3 tmpfile
+            if cmp -s "$target" "$source"; then return 0; fi
+            tmpfile=$(mktemp "$(dirname "$target")/.refresh-XXXXXXXX")
+            install -m 644 "$source" "$tmpfile"
+            cmp "$source" "$tmpfile"
+            cmp "$target" "$previous"
+            mv -fT "$tmpfile" "$target"
+          }
+          rollback() {
+            trap - EXIT
+            if cmp -s "$catalog" listing.html; then swap_copy previous-listing.html "$catalog" listing.html; fi
+            if cmp -s "$file" page.html; then swap_copy previous-page.html "$file" page.html; fi
+          }
+          trap rollback EXIT
+          swap_copy page.html "$file" previous-page.html
+          swap_copy listing.html "$catalog" previous-listing.html
           check_page() {
             curl -fsS --max-time 12 -H "Host: www.mindsleap.cn" http://127.0.0.1:3000/proposal/ai-native-enterprise-2027-sponsorship/index.html -o local-check.html && cmp -s local-check.html page.html
           }
@@ -104,16 +121,10 @@ jobs:
             if check_page; then break; fi
             sleep 3
           done
-          if ! cmp -s local-check.html page.html; then
-            if test -f previous-page.html && cmp -s page.html "$file"; then
-              rollback=$(mktemp "$deck/.restore-XXXXXXXX")
-              install -m 644 previous-page.html "$rollback"
-              mv -fT "$rollback" "$file"
-            fi
-            exit 1
-          fi
+          cmp local-check.html page.html
           cmp page.html "$file"
-          cmp listing.html "$root/index.html"
+          cmp listing.html "$catalog"
+          trap - EXIT
           DEPLOY
       - name: Verify the archive, proposal and existing China site
         shell: bash
