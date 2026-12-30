@@ -29,6 +29,7 @@ jobs:
             /site/public/product/enterprise-ai-practice-launch/enterprise-ai-practice-launch.pdf
             /site/public/product/enterprise-ai-practice-launch/media-778333b73e15/
       - name: Validate and install only the approved Product files
+        if: "!contains(github.event.head_commit.message, '[verify-only]')"
         shell: bash
         env:
           SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
@@ -180,4 +181,37 @@ jobs:
           check "$base" index.html
           check "$base/$slug/index.html" "$slug/index.html"
           check "$base/$slug/media-778333b73e15/shanghai-classroom.webp" "$slug/media-778333b73e15/shanghai-classroom.webp"
-          check "$base/$slug/$slug.pdf" "$slug/$slug.pdf"
+          # Read the document in parallel byte ranges so a slow link cannot discard a
+          # whole download on timeout. Verify each range and then the combined file.
+          pdf="$slug/$slug.pdf"
+          total=$(wc -c < "$pdf")
+          chunk=1048576
+          tmp=$(mktemp -d "$RUNNER_TEMP/product-pdf-XXXXXXXX")
+          readpart() {
+            local offset=$1 end part attempt
+            end=$((offset+chunk-1))
+            if (( end >= total )); then end=$((total-1)); fi
+            part=$(printf "%s/part-%09d" "$tmp" "$offset")
+            for attempt in 1 2 3; do
+              if curl -fsSL --max-time 100 --connect-timeout 15 -r "$offset-$end" "$base/$pdf" -o "$part" &&
+                 test "$(wc -c < "$part")" -eq "$((end-offset+1))" &&
+                 cmp -s -i "$offset:0" -n "$((end-offset+1))" "$pdf" "$part"; then
+                 echo "$offset-$end OK"
+                 return 0
+              fi
+              sleep 3
+            done
+            return 1
+          }
+          pids=()
+          for ((i=0; i<total; i+=chunk)); do
+            readpart "$i" &
+            pids+=("$!")
+            if (( ${#pids[@]} >= 6 )); then
+              wait "${pids[0]}"
+              pids=("${pids[@]:1}")
+            fi
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          cat "$tmp"/part-* | cmp "$pdf" -
+          echo "Public PDF matches the release"
