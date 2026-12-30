@@ -87,9 +87,9 @@ jobs:
           grep -Fq '<html class="proposal-locked"' page.html
           grep -Fq 'id="printCopy"' page.html
           grep -Fq 'id="download"' page.html
-          grep -Fq '首届大会及两期活动均重点邀请' page.html
+          grep -Fq '首届大会及往期其他活动均重点邀请' page.html
           if ! cmp -s "$file" page.html; then
-            echo "3c11bc8bc3d81bd8b12982562f7d163bc6ad93a2908eb57610e109bf0d8e58ba  $file" | sha256sum -c
+            echo "b3dab67fcc70ac5c870295985ce8e375a3773f782fff6688c2973d0d2e8b78ce  $file" | sha256sum -c
             cp -p "$file" previous-page.html
             next=$(mktemp "$deck/.refresh-XXXXXXXX")
             install -m 644 page.html "$next"
