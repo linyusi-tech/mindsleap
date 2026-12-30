@@ -19,7 +19,7 @@ jobs:
         with:
           sparse-checkout: scripts/ai-native-sponsorship-2027
           persist-credentials: false
-      - name: Transfer encrypted release and install only the new page and updated listing
+      - name: Update the protected conference proposal with its embedded PDF
         shell: bash
         env:
           SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
@@ -79,42 +79,41 @@ jobs:
           root=/www/wwwroot/mindsleap/site/public/proposal
           deck="$root/ai-native-enterprise-2027-sponsorship"
           test ! -L "$deck"
-          test ! -L "$root/index.html"
+          file="$deck/index.html"
+          test -f "$file" && test ! -L "$file"
           echo "1a477c6e6445d9626b73f34d6b2e653decccd6e30137c2c26bb1d7b70b17d466  $root/password-gate.js" | sha256sum -c
-          echo "deff29143d356414c5179235f744134fe7f235790fe42e4285bc065bcb86cba9  $root/ef-china-ai-transformation/index.html" | sha256sum -c
+          cmp listing.html "$root/index.html"
           grep -Fq '<script src="/proposal/password-gate.js"></script>' page.html
-          grep -Fq '<script src="/proposal/password-gate.js"></script>' listing.html
-          grep -Fq '/proposal/ai-native-enterprise-2027-sponsorship/index.html#1' listing.html
-          validate_archive() {
-            cmp -s listing.html "$root/index.html" || echo "4a7baae00d59441ff31fa104d6611cda054373f738a39218dca3ae3a52f517dd  $root/index.html" | sha256sum -c
-          }
+          grep -Fq '<html class="proposal-locked"' page.html
           grep -Fq 'id="printCopy"' page.html
           grep -Fq 'id="download"' page.html
-          validate_archive
-          cp -p "$root/index.html" previous-listing.html
-          if [[ -e "$deck" ]]; then
-            cmp "$deck/index.html" page.html
-          else
-            tmpdir=$(mktemp -d "$root/.sponsor2027-release-XXXXXXXX")
-            install -m 644 page.html "$tmpdir/index.html"
-            chmod 755 "$tmpdir"
-            mv -T "$tmpdir" "$deck"
+          grep -Fq '首届大会及两期活动均重点邀请' page.html
+          if ! cmp -s "$file" page.html; then
+            echo "3c11bc8bc3d81bd8b12982562f7d163bc6ad93a2908eb57610e109bf0d8e58ba  $file" | sha256sum -c
+            cp -p "$file" previous-page.html
+            next=$(mktemp "$deck/.refresh-XXXXXXXX")
+            install -m 644 page.html "$next"
+            cmp "$next" page.html
+            cmp previous-page.html "$file"
+            mv -fT "$next" "$file"
           fi
           check_page() {
-            curl -fsS --max-time 10 -H "Host: www.mindsleap.cn" http://127.0.0.1:3000/proposal/ai-native-enterprise-2027-sponsorship/index.html -o local-check.html && cmp -s local-check.html page.html
+            curl -fsS --max-time 12 -H "Host: www.mindsleap.cn" http://127.0.0.1:3000/proposal/ai-native-enterprise-2027-sponsorship/index.html -o local-check.html && cmp -s local-check.html page.html
           }
-          if ! check_page; then
-            pm2 restart mindsleap-main --update-env >/dev/null
-            for n in {1..18}; do if check_page; then break; fi; sleep 2; done
-            check_page
+          for attempt in {1..4}; do
+            if check_page; then break; fi
+            sleep 3
+          done
+          if ! cmp -s local-check.html page.html; then
+            if test -f previous-page.html && cmp -s page.html "$file"; then
+              rollback=$(mktemp "$deck/.restore-XXXXXXXX")
+              install -m 644 previous-page.html "$rollback"
+              mv -fT "$rollback" "$file"
+            fi
+            exit 1
           fi
-          validate_archive
-          if ! cmp -s listing.html "$root/index.html"; then
-            install -m 644 listing.html "$root/.sponsor2027-index-next"
-            mv -f "$root/.sponsor2027-index-next" "$root/index.html"
-          fi
+          cmp page.html "$file"
           cmp listing.html "$root/index.html"
-          cmp page.html "$deck/index.html"
           DEPLOY
       - name: Verify the archive, proposal and existing China site
         shell: bash
