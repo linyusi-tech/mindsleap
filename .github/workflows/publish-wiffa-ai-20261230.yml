@@ -1,0 +1,134 @@
+name: Publish WIFFA to the protected proposal archive
+on:
+  push:
+    branches: [content/wiffa-ai-20261230]
+    paths:
+      - scripts/wiffa-ai-20261230/**
+      - .github/workflows/publish-wiffa-ai-20261230.yml
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/wiffa-ai-20261230
+          persist-credentials: false
+      - name: Transfer encrypted release and install only the new page and updated listing
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          cd scripts/wiffa-ai-20261230
+          sha256sum -c transfer.txt
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          unset SSH_PRIVATE_KEY
+          for n in 1 2 3; do
+            ssh-keyscan -T 15 -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts && break
+            sleep 3
+          done
+          opts=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$SSH_PORT")
+          target="$SSH_USER@$SSH_HOST"
+          stage="/www/wwwroot/mindsleap-backups/wiffa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          retry() { for attempt in 1 2 3; do if "$@"; then return 0; fi; sleep 4; done; return 1; }
+          retry timeout 60 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          split -b 1048576 -d -a 3 proposal.enc part-
+          tar -czf meta.tgz envelope.enc verify.txt transfer.txt
+          upload_part() {
+            local file=$1 digest
+            digest=$(sha256sum "$file" | cut -d ' ' -f 1)
+            for attempt in 1 2 3; do
+              if timeout 125 ssh "${opts[@]}" "$target" "cd '$stage' && (echo '$digest  $file' | sha256sum -c --status 2>/dev/null || (cat > '$file.next' && echo '$digest  $file.next' | sha256sum -c && mv '$file.next' '$file'))" < "$file"; then return 0; fi
+              sleep 4
+            done
+            return 1
+          }
+          pids=()
+          for file in part-*; do
+            upload_part "$file" &
+            pids+=("$!")
+            if (( ${#pids[@]} == 4 )); then
+              for pid in "${pids[@]}"; do wait "$pid"; done
+              pids=()
+            fi
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          upload_part meta.tgz
+          metahash=$(sha256sum meta.tgz | cut -d ' ' -f 1)
+          timeout 180 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$metahash'" <<'DEPLOY'
+          set -euo pipefail
+          umask 077
+          cd "$1"
+          echo "$2  meta.tgz" | sha256sum -c
+          tar -xzf meta.tgz
+          cat part-[0-9][0-9][0-9] > proposal.enc
+          sha256sum -c transfer.txt
+          key=/www/wwwroot/mindsleap-backups/public-sync-50589270678-1/output/event.pem
+          openssl pkeyutl -decrypt -inkey "$key" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in envelope.enc | openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -pass stdin -in proposal.enc | tar -xzf - page.html listing.html
+          sha256sum -c verify.txt
+          root=/www/wwwroot/mindsleap/site/public/proposal
+          deck="$root/wiffa-ai-cooperation"
+          test ! -L "$deck"
+          test ! -L "$root/index.html"
+          echo "1a477c6e6445d9626b73f34d6b2e653decccd6e30137c2c26bb1d7b70b17d466  $root/password-gate.js" | sha256sum -c
+          echo "deff29143d356414c5179235f744134fe7f235790fe42e4285bc065bcb86cba9  $root/ef-china-ai-transformation/index.html" | sha256sum -c
+          grep -Fq '<script src="/proposal/password-gate.js"></script>' page.html
+          grep -Fq '<script src="/proposal/password-gate.js"></script>' listing.html
+          grep -Fq '/proposal/wiffa-ai-cooperation/index.html#1' listing.html
+          validate_archive() {
+            cmp -s listing.html "$root/index.html" || echo "17eb35e93319219930e86fcad356984d84d3101fa49cf4905cec7e719f9381aa  $root/index.html" | sha256sum -c
+          }
+          grep -Fq 'id="printCopy"' page.html
+          grep -Fq 'id="download"' page.html
+          validate_archive
+          cp -p "$root/index.html" previous-listing.html
+          if [[ -e "$deck" ]]; then
+            cmp "$deck/index.html" page.html
+          else
+            tmpdir=$(mktemp -d "$root/.wiffa-release-XXXXXXXX")
+            install -m 644 page.html "$tmpdir/index.html"
+            chmod 755 "$tmpdir"
+            mv -T "$tmpdir" "$deck"
+          fi
+          check_page() {
+            curl -fsS --max-time 10 -H "Host: www.mindsleap.cn" http://127.0.0.1:3000/proposal/wiffa-ai-cooperation/index.html -o local-check.html && cmp -s local-check.html page.html
+          }
+          if ! check_page; then
+            pm2 restart mindsleap-main --update-env >/dev/null
+            for n in {1..18}; do if check_page; then break; fi; sleep 2; done
+            check_page
+          fi
+          validate_archive
+          if ! cmp -s listing.html "$root/index.html"; then
+            install -m 644 listing.html "$root/.wiffa-index-next"
+            mv -f "$root/.wiffa-index-next" "$root/index.html"
+          fi
+          cmp listing.html "$root/index.html"
+          cmp page.html "$deck/index.html"
+          DEPLOY
+      - name: Verify the archive, proposal and existing China site
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify="$PWD/scripts/wiffa-ai-20261230/verify.txt"
+          cd "$RUNNER_TEMP"
+          for attempt in {1..5}; do
+            if curl -fsSL --max-time 30 'https://www.mindsleap.cn/proposal' -o listing.html &&
+               curl -fsSL --compressed --max-time 105 'https://www.mindsleap.cn/proposal/wiffa-ai-cooperation/index.html' -o page.html &&
+               sha256sum -c "$verify" &&
+               curl -fsSL --max-time 25 'https://www.mindsleap.cn/zh' -o /dev/null; then
+              exit 0
+            fi
+            sleep 4
+          done
+          exit 1
