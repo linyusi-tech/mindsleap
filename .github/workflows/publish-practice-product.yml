@@ -1,22 +1,35 @@
-name: Publish Enterprise AI practice product
+name: Publish AI diagnosis and coaching to Product
 on:
   push:
-    branches: [content/enterprise-ai-launch-product-20261112]
+    branches: [content/ai-diagnosis-product-20261230]
     paths:
       - 'site/public/product/index.html'
       - 'site/public/product/enterprise-ai-practice-launch/**'
       - 'scripts/practice-*'
       - '.github/workflows/publish-practice-product.yml'
+permissions:
+  contents: read
 concurrency:
   group: deploy-mindsleap-cn
   cancel-in-progress: false
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Back up and publish only Enterprise AI practice report and Product directory
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/practice-release-files.txt
+            /site/public/product/index.html
+            /site/public/product/enterprise-ai-practice-launch/index.html
+            /site/public/product/enterprise-ai-practice-launch/revision.json
+            /site/public/product/enterprise-ai-practice-launch/enterprise-ai-practice-launch.pdf
+            /site/public/product/enterprise-ai-practice-launch/media-778333b73e15/
+      - name: Validate and install only the approved Product files
+        shell: bash
         env:
           SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
           SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
@@ -24,52 +37,147 @@ jobs:
           SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
         run: |
           set -euo pipefail
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts
-          ssh_options=(-o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -p "$SSH_PORT")
-          check_current() {
-            local current updated
-            current="$(ssh "${ssh_options[@]}" "$SSH_USER@$SSH_HOST" 'sha256sum /www/wwwroot/mindsleap/site/public/product/index.html' | cut -d' ' -f1)"
-            updated="$(sha256sum site/public/product/index.html | cut -d' ' -f1)"
-            if [ "$current" != f9fa2097b89c183bbfc90b8de429ee5078e19731cd3567a22ff78deb3a8e4303 ] && [ "$current" != "$updated" ]; then
-              echo 'Product directory changed since capture. Reconcile before publishing.' >&2
-              exit 1
+          slug=enterprise-ai-practice-launch
+          manifest="$PWD/scripts/practice-release-files.txt"
+          cd site/public/product
+          echo "88ffe9bbd95fb5e8fce6f11f3eed85ac5ab0d2e8446534abe119eb127233b673  index.html" | sha256sum -c
+          echo "6e8db6e6b6a5bf45cad1be42e0e6cc3355d37a8661e57cb54e3fbe2d2277accf  $slug/index.html" | sha256sum -c
+          echo "7b62f031b9f7a754c6823fe10ba21c8f9eb916f45ab505df3e26237c7096641f  $slug/revision.json" | sha256sum -c
+          echo "b068c2273b65930e6954b8546e6aea04cba2d0e9d2154edfa3d9350ad8c22273  $slug/$slug.pdf" | sha256sum -c
+          sed 's|^site/public/product/||' "$manifest" > release.paths
+          test "$(wc -l < release.paths)" -eq 50
+          if grep -Ev '^(index.html|enterprise-ai-practice-launch/(index.html|revision.json|enterprise-ai-practice-launch.pdf|media-778333b73e15/[a-z0-9-]+\.(otf|jpg|png|webp|svg)))$' release.paths; then exit 1; fi
+          xargs sha256sum < release.paths > checksums
+          tar -czf release.tgz --verbatim-files-from -T release.paths checksums
+          digest=$(sha256sum release.tgz | cut -d' ' -f1)
+          split -b 2097152 -d -a 3 release.tgz part-
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          unset SSH_PRIVATE_KEY
+          for n in 1 2 3; do
+            ssh-keyscan -T 15 -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts && break
+            sleep 3
+          done
+          opts=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$SSH_PORT")
+          target="$SSH_USER@$SSH_HOST"
+          stage="/www/wwwroot/mindsleap-backups/ai-diagnosis-product-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          retry() { for attempt in 1 2 3; do if "$@"; then return 0; fi; sleep 4; done; return 1; }
+          retry timeout 60 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          upload_part() {
+            local file=$1 hash
+            hash=$(sha256sum "$file" | cut -d' ' -f1)
+            for attempt in 1 2 3; do
+              if timeout 150 ssh "${opts[@]}" "$target" "cd '$stage' && (echo '$hash  $file' | sha256sum -c --status 2>/dev/null || (cat > '$file.next' && echo '$hash  $file.next' | sha256sum -c && mv '$file.next' '$file'))" < "$file"; then return 0; fi
+              sleep 4
+            done
+            return 1
+          }
+          pids=()
+          for part in part-[0-9][0-9][0-9]; do
+            upload_part "$part" &
+            pids+=("$!")
+            if (( ${#pids[@]} >= 6 )); then
+              wait "${pids[0]}"
+              pids=("${pids[@]:1}")
             fi
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          timeout 240 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$digest'" <<'DEPLOY'
+          set -euo pipefail
+          umask 077
+          cd "$1"
+          cat part-[0-9][0-9][0-9] > release.tgz
+          echo "$2  release.tgz" | sha256sum -c
+          tar -xzf release.tgz
+          sha256sum -c --quiet checksums
+          root=/www/wwwroot/mindsleap/site/public/product
+          slug=enterprise-ai-practice-launch
+          deck="$root/$slug"
+          media=media-778333b73e15
+          pdf="$slug/$slug.pdf"
+          test -d "$deck"
+          for path in "$root" "$deck" "$deck/$media" "$root/$pdf" "$root/index.html" "$deck/index.html" "$deck/revision.json"; do
+            test ! -L "$path"
+          done
+          guard() {
+            cmp -s "$1" "$root/$1" || echo "$2  $root/$1" | sha256sum -c
+          }
+          check_current() {
+            guard index.html 80879caec131884b9ca23c54798dda555a8e9b35ccd3bff3d872afab0159a985
+            guard "$slug/index.html" bff5b2a5f1960f2a38d94dcc95c32cda787b0b116b4a70380415d82d1164a73f
+            guard "$slug/revision.json" c0c83aedd260e2508f8befa227b8ce24aa09f5858ba2d2d9d05f64703f5283b3
           }
           check_current
-          report_expected="$(sha256sum site/public/product/enterprise-ai-practice-launch/index.html | cut -d' ' -f1)"
-          ssh "${ssh_options[@]}" "$SSH_USER@$SSH_HOST" "bash -s -- $GITHUB_SHA $report_expected" <<'PRACTICE_BACKUP'
-          set -euo pipefail
-          root=/www/wwwroot/mindsleap/site/public/product
-          if [ -f "$root/enterprise-ai-practice-launch/index.html" ]; then
-            actual="$(sha256sum "$root/enterprise-ai-practice-launch/index.html" | cut -d' ' -f1)"
-            [ "$actual" = "$2" ] || { echo 'Existing report differs from this release.' >&2; exit 1; }
+          mkdir -p "previous/$slug"
+          cp -p "$root/index.html" previous/index.html
+          cp -p "$deck/index.html" "$deck/revision.json" "previous/$slug/"
+          if [[ -e "$root/$pdf" ]]; then cmp "$pdf" "$root/$pdf"; fi
+          if [[ -e "$deck/$media" ]]; then
+            diff -qr "$slug/$media" "$deck/$media"
+          else
+            temp=$(mktemp -d "$deck/.media-XXXXXXXX")
+            install -m 644 "$slug/$media/"* "$temp/"
+            chmod 755 "$temp"
+            mv -T "$temp" "$deck/$media"
           fi
-          backup="/www/wwwroot/mindsleap-backups/practice-$1"
-          mkdir -p "$backup"
-          [ -f "$backup/product-index.html" ] || cp -p "$root/index.html" "$backup/product-index.html"
-          PRACTICE_BACKUP
-          rsync -azcR --timeout=90 --info=progress2 --files-from=scripts/practice-release-files.txt \
-            -e "ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -p $SSH_PORT" \
-            ./ "$SSH_USER@$SSH_HOST:/www/wwwroot/mindsleap/"
+          publish_file() {
+            local path=$1 from=$2 temp
+            if cmp -s "$from" "$root/$path"; then return 0; fi
+            temp=$(mktemp "$root/$path.next-XXXXXXXX")
+            install -m 644 "$from" "$temp"
+            mv -fT "$temp" "$root/$path"
+          }
+          publish_file "$pdf" "$pdf"
+          local_get() {
+            curl -fsS --max-time 15 -H "Host: www.mindsleap.cn" "http://127.0.0.1:3000/product/$1" -o local-check && cmp -s "$1" local-check
+          }
+          check_media() {
+            local_get "$pdf" && local_get "$slug/$media/shanghai-classroom.webp" && local_get "$slug/$media/headings.otf"
+          }
+          if ! check_media; then
+            pm2 restart mindsleap-main --update-env >/dev/null
+            for n in {1..20}; do if check_media; then break; fi; sleep 2; done
+            check_media
+          fi
           check_current
-          rsync -azc --timeout=90 \
-            -e "ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -p $SSH_PORT" \
-            site/public/product/index.html \
-            "$SSH_USER@$SSH_HOST:/www/wwwroot/mindsleap/site/public/product/index.next-$GITHUB_SHA.html"
-          ssh "${ssh_options[@]}" "$SSH_USER@$SSH_HOST" "mv /www/wwwroot/mindsleap/site/public/product/index.next-$GITHUB_SHA.html /www/wwwroot/mindsleap/site/public/product/index.html && pm2 restart mindsleap-main --update-env"
-      - name: Verify Product entry and report
+          rollback() {
+            trap - ERR
+            for path in index.html "$slug/index.html" "$slug/revision.json"; do
+              if cmp -s "$path" "$root/$path"; then publish_file "$path" "previous/$path"; fi
+            done
+            exit 1
+          }
+          trap rollback ERR
+          publish_file "$slug/revision.json" "$slug/revision.json"
+          publish_file "$slug/index.html" "$slug/index.html"
+          local_get "$slug/index.html"
+          guard index.html 80879caec131884b9ca23c54798dda555a8e9b35ccd3bff3d872afab0159a985
+          publish_file index.html index.html
+          here=$PWD
+          (cd "$root" && sha256sum -c --quiet "$here/checksums")
+          curl -fsS --max-time 15 -H "Host: www.mindsleap.cn" http://127.0.0.1:3000/product -o product-check
+          cmp index.html product-check
+          trap - ERR
+          DEPLOY
+      - name: Check the public Product listing, deck and PDF
+        shell: bash
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 10); do
-            if curl -fsSL --connect-timeout 10 --max-time 30 https://www.mindsleap.cn/product -o /tmp/product.html \
-              && cmp /tmp/product.html site/public/product/index.html \
-              && curl -fsSL --connect-timeout 10 --max-time 30 https://www.mindsleap.cn/product/enterprise-ai-practice-launch/index.html -o /tmp/practice.html \
-              && cmp /tmp/practice.html site/public/product/enterprise-ai-practice-launch/index.html; then
-              exit 0
-            fi
-            sleep 5
-          done
-          exit 1
+          base=https://www.mindsleap.cn/product
+          slug=enterprise-ai-practice-launch
+          cd site/public/product
+          check() {
+            local url=$1 file=$2
+            for attempt in 1 2 3; do
+              if curl -fsSL --connect-timeout 15 --max-time 100 "$url" -o "$RUNNER_TEMP/public-check" && cmp -s "$file" "$RUNNER_TEMP/public-check"; then
+                echo "$file OK"
+                return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+          check "$base" index.html
+          check "$base/$slug/index.html" "$slug/index.html"
+          check "$base/$slug/media-778333b73e15/shanghai-classroom.webp" "$slug/media-778333b73e15/shanghai-classroom.webp"
+          check "$base/$slug/$slug.pdf" "$slug/$slug.pdf"
