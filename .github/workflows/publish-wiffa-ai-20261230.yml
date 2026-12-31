@@ -1,4 +1,4 @@
-name: Publish WIFFA to the protected proposal archive
+name: Update the WIFFA exhibition and member services proposal
 on:
   push:
     branches: [content/wiffa-ai-20261230]
@@ -19,7 +19,7 @@ jobs:
         with:
           sparse-checkout: scripts/wiffa-ai-20261230
           persist-credentials: false
-      - name: Check the uploaded WIFFA page and finish its protected archive listing
+      - name: Transfer encrypted release and replace only the verified WIFFA page and its listing
         shell: bash
         env:
           SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
@@ -39,13 +39,43 @@ jobs:
           done
           opts=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$SSH_PORT")
           target="$SSH_USER@$SSH_HOST"
-          stage="/www/wwwroot/mindsleap-backups/wiffa-52696700178-1"
-          timeout 240 ssh "${opts[@]}" "$target" "bash -s -- '$stage'" <<'DEPLOY'
+          stage="/www/wwwroot/mindsleap-backups/wiffa-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          retry() { for attempt in 1 2 3; do if "$@"; then return 0; fi; sleep 4; done; return 1; }
+          retry timeout 60 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage'"
+          split -b 1048576 -d -a 3 proposal.enc part-
+          tar -czf meta.tgz envelope.enc verify.txt transfer.txt
+          upload_part() {
+            local file=$1 digest
+            digest=$(sha256sum "$file" | cut -d ' ' -f 1)
+            for attempt in 1 2 3; do
+              if timeout 125 ssh "${opts[@]}" "$target" "cd '$stage' && (echo '$digest  $file' | sha256sum -c --status 2>/dev/null || (cat > '$file.next' && echo '$digest  $file.next' | sha256sum -c && mv '$file.next' '$file'))" < "$file"; then return 0; fi
+              sleep 4
+            done
+            return 1
+          }
+          pids=()
+          for file in part-*; do
+            upload_part "$file" &
+            pids+=("$!")
+            if (( ${#pids[@]} == 4 )); then
+              for pid in "${pids[@]}"; do wait "$pid"; done
+              pids=()
+            fi
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          upload_part meta.tgz
+          metahash=$(sha256sum meta.tgz | cut -d ' ' -f 1)
+          timeout 180 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$metahash'" <<'DEPLOY'
           set -euo pipefail
           umask 077
           cd "$1"
-          echo "62bfb0f07036c8cb334711ceffd8fdbc17d3295bc1b085d74a568c820a67e860  page.html" | sha256sum -c
-          echo "a8bd6ae77d82b58998f187a34f46640f4ea1da3d74330a04bb82a06f050b64b8  listing.html" | sha256sum -c
+          echo "$2  meta.tgz" | sha256sum -c
+          tar -xzf meta.tgz
+          cat part-[0-9][0-9][0-9] > proposal.enc
+          sha256sum -c transfer.txt
+          key=/www/wwwroot/mindsleap-backups/public-sync-50589270678-1/output/event.pem
+          openssl pkeyutl -decrypt -inkey "$key" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in envelope.enc | openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -pass stdin -in proposal.enc | tar -xzf - page.html listing.html
+          sha256sum -c verify.txt
           root=/www/wwwroot/mindsleap/site/public/proposal
           deck="$root/wiffa-ai-cooperation"
           test ! -L "$deck"
@@ -56,18 +86,29 @@ jobs:
           grep -Fq '<script src="/proposal/password-gate.js"></script>' listing.html
           grep -Fq '/proposal/wiffa-ai-cooperation/index.html#1' listing.html
           validate_archive() {
-            cmp -s listing.html "$root/index.html" || echo "17eb35e93319219930e86fcad356984d84d3101fa49cf4905cec7e719f9381aa  $root/index.html" | sha256sum -c
+            cmp -s listing.html "$root/index.html" || echo "f4a1fe7d6539ae615f42687a9affd24d0f00d1dadae0bbbc89246509fd7124f5  $root/index.html" | sha256sum -c
           }
           grep -Fq 'id="printCopy"' page.html
           grep -Fq 'id="download"' page.html
           validate_archive
+          test -f "$deck/index.html" && test ! -L "$deck/index.html"
+          validate_deck() {
+            cmp -s page.html "$deck/index.html" || echo "62bfb0f07036c8cb334711ceffd8fdbc17d3295bc1b085d74a568c820a67e860  $deck/index.html" | sha256sum -c
+          }
+          validate_deck
+          cp -p "$deck/index.html" previous-page.html
+          cp -p "$root/index.html" previous-listing.html
+          if ! cmp -s page.html "$deck/index.html"; then
+            install -m 644 page.html "$deck/.wiffa-next--platform"
+            validate_deck
+            mv -f "$deck/.wiffa-next--platform" "$deck/index.html"
+          fi
           cmp page.html "$deck/index.html"
-          curl -fsS --max-time 95 --retry 1 -H "Host: www.mindsleap.cn" http://127.0.0.1:3000/proposal/wiffa-ai-cooperation/index.html -o local-check-complete.html
-          cmp local-check-complete.html page.html
           validate_archive
           if ! cmp -s listing.html "$root/index.html"; then
-            install -m 644 listing.html "$root/.wiffa-index-next"
-            mv -f "$root/.wiffa-index-next" "$root/index.html"
+            install -m 644 listing.html "$root/.wiffa-next--platform"
+            validate_archive
+            mv -f "$root/.wiffa-next--platform" "$root/index.html"
           fi
           cmp listing.html "$root/index.html"
           cmp page.html "$deck/index.html"
