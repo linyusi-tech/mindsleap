@@ -104,6 +104,8 @@ const nextConfig: NextConfig = {
         },
         { source: "/poster", destination: "/poster/index.html" },
         { source: "/poster/", destination: "/poster/index.html" },
+        { source: "/poster/ai-cmo-20270117", destination: "/poster/ai-cmo-20270117/index.html" },
+        { source: "/poster/ai-cmo-20270117/", destination: "/poster/ai-cmo-20270117/index.html" },
         { source: "/menu", destination: "/menu/index.html" },
         { source: "/menu/", destination: "/menu/index.html" },
         { source: "/manuals", destination: "/manuals/index.html" },

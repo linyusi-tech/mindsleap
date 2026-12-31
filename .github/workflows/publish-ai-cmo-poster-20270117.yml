@@ -1,0 +1,123 @@
+name: Publish AI CMO January 17 poster and archive entry
+on:
+  push:
+    branches: [content/ai-cmo-poster-20270117]
+    paths:
+      - site/public/poster/ai-cmo-20270117/**
+      - site/public/poster/index.html
+      - .github/workflows/publish-ai-cmo-poster-20270117.yml
+permissions:
+  contents: read
+concurrency:
+  group: deploy-mindsleap-cn
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: site/public/poster/ai-cmo-20270117
+          persist-credentials: false
+      - name: Verify and package the two public pages and five poster slices
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd site/public/poster
+          cat > "$RUNNER_TEMP/verify.txt" <<'HASH'
+          3a4927b787e3cdfaecf8786546c5f2d2438c151dec834e2920f29db557c403ac  index.html
+          79429b9ebd96d2ef15a45cde490fb6e54a677a247d4006eca3f77df6599c2eb8  ai-cmo-20270117/index.html
+          72d53bb184c44e7856b15a59adeff86b349d339acd19262e2d84df090d2d76fb  ai-cmo-20270117/01.jpg
+          43f9b32c141af2f57cc858e9f44ee2e7ced4974fad4b28180bee223c5f0f0825  ai-cmo-20270117/02.jpg
+          c3e295a7daf8ed485dc5e280cc5179065d6ec0060014e6e7f98bb5e239ecf3d2  ai-cmo-20270117/03.jpg
+          6adf83554a7518d71735cbfc7c901ee30507c8fa7ec70295c24ec54d0f1a45c5  ai-cmo-20270117/04.jpg
+          8d80ffdcc3f569c702ed62bad23517e7df4a6b2cbca3186c1d21bef7d37f99a7  ai-cmo-20270117/05.jpg
+          HASH
+          sha256sum -c "$RUNNER_TEMP/verify.txt"
+          tar -czf "$RUNNER_TEMP/poster.tgz" index.html ai-cmo-20270117/{index.html,0{1..5}.jpg} -C "$RUNNER_TEMP" verify.txt
+      - name: Install only the new poster and add the checked archive entry
+        shell: bash
+        env:
+          SSH_HOST: ${{ secrets.CN_SERVER_HOST }}
+          SSH_PORT: ${{ secrets.CN_SERVER_PORT }}
+          SSH_USER: ${{ secrets.CN_SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.CN_SERVER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519)
+          unset SSH_PRIVATE_KEY
+          for n in 1 2 3; do
+            ssh-keyscan -T 12 -p "$SSH_PORT" "$SSH_HOST" >> ~/.ssh/known_hosts && break
+            sleep 3
+          done
+          opts=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$SSH_PORT")
+          target="$SSH_USER@$SSH_HOST"
+          stage="/www/wwwroot/mindsleap-backups/ai-cmo-20270117-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cd "$RUNNER_TEMP"
+          digest=$(sha256sum poster.tgz | cut -d ' ' -f1)
+          upload() {
+            timeout 150 ssh "${opts[@]}" "$target" "umask 077 && mkdir -p '$stage' && cd '$stage' && cat > poster.tgz && echo '$digest  poster.tgz' | sha256sum -c" < poster.tgz
+          }
+          upload || { sleep 4; upload; } || { sleep 6; upload; }
+          timeout 155 ssh "${opts[@]}" "$target" "bash -s -- '$stage' '$digest'" <<'PUBLISH'
+          set -euo pipefail
+          umask 077
+          cd "$1"
+          echo "$2  poster.tgz" | sha256sum -c
+          tar -xzf poster.tgz
+          sha256sum -c verify.txt
+          root=/www/wwwroot/mindsleap/site/public/poster
+          slug=ai-cmo-20270117
+          test -d "$root" && test -f "$root/index.html"
+          test ! -L "$root/index.html"
+          test ! -L "$root/$slug"
+          check_archive() {
+            cmp -s index.html "$root/index.html" || echo "2c11a93f786946dfefcb9b2d5848e613fc5332443c8953aeff76cafd8f881732  $root/index.html" | sha256sum -c
+          }
+          check_archive
+          cp -p "$root/index.html" previous-index.html
+          if [[ -e "$root/$slug" ]]; then
+            diff -qr --no-dereference "$slug" "$root/$slug"
+          else
+            pending=$(mktemp -d "$root/.ai-cmo-20270117-XXXXXXXX")
+            install -m 644 "$slug"/{index.html,0{1..5}.jpg} "$pending/"
+            chmod 755 "$pending"
+            mv -Tn "$pending" "$root/$slug"
+          fi
+          diff -qr --no-dereference "$slug" "$root/$slug"
+          check_page() {
+            curl -fsS --max-time 8 -H 'Host: www.mindsleap.cn' "http://127.0.0.1:3000/poster/$slug/index.html" -o check.html && cmp -s check.html "$slug/index.html"
+          }
+          if ! check_page; then
+            pm2 reload mindsleap-main >/dev/null
+            for n in {1..18}; do if check_page; then break; fi; sleep 2; done
+            check_page
+          fi
+          for f in "$slug"/0{1..5}.jpg; do
+            curl -fsS --max-time 10 -H 'Host: www.mindsleap.cn' "http://127.0.0.1:3000/poster/$f" -o check.jpg
+            cmp check.jpg "$f"
+          done
+          check_archive
+          if ! cmp -s index.html "$root/index.html"; then
+            new=$(mktemp "$root/.ai-cmo-index-XXXXXXXX")
+            install -m 644 index.html "$new"
+            mv -f "$new" "$root/index.html"
+          fi
+          (cd "$root" && sha256sum -c "$1/verify.txt")
+          PUBLISH
+      - name: Confirm public responses against source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p online/ai-cmo-20270117
+          cd online
+          for f in index.html ai-cmo-20270117/{index.html,0{1..5}.jpg}; do
+            url="https://www.mindsleap.cn/poster/$f"
+            if [[ "$f" == index.html ]]; then url=https://www.mindsleap.cn/poster; fi
+            curl -fsSL --compressed --max-time 45 --retry 3 --retry-delay 3 --retry-all-errors "$url" -o "$f"
+          done
+          sha256sum -c ../verify.txt
+          curl -fsSL --max-time 30 --retry 2 'https://www.mindsleap.cn/zh' -o /dev/null
